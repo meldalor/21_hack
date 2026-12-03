@@ -1,4 +1,7 @@
 export type Role = "resident" | "organizer" | "moderator";
+export type LocationType = "address" | "multi" | "online";
+export type ScheduleMode = "flexible" | "fixed";
+export type VerificationMode = "manual" | "poll" | "code" | "ai_assist";
 
 export interface User {
   id: number;
@@ -38,6 +41,18 @@ export interface OfflineCodeItem {
   used_by: number | null;
 }
 
+export interface AddressSuggestion {
+  label: string;
+  normalized_address: string;
+  district: string;
+}
+
+export interface AddressSuggestResponse {
+  status: "ok" | "not_found";
+  source: "demo_directory" | "external";
+  items: AddressSuggestion[];
+}
+
 export interface Task {
   id: number;
   organizer_id: number;
@@ -45,20 +60,71 @@ export interface Task {
   title: string;
   description: string;
   category: string;
-  conditions: string;
-  points: number;
+
+  location_type: LocationType;
+  address_raw: string | null;
+  address_normalized: string | null;
+  address_verified_source: "demo_directory" | "external" | null;
+  location_zone: string | null;
+
+  schedule_mode: ScheduleMode;
+  event_start_at: string | null;
+  event_end_at: string | null;
+  report_deadline_at: string;
   deadline: string;
+  duration_minutes: number | null;
+  max_participants: number | null;
+
+  steps_instructions: string;
+  training_material: string | null;
+  conditions: string;
+  criteria: string[];
+
+  points: number;
   is_one_time: boolean;
   requires_photo: boolean;
-  verification_mode: "manual" | "poll" | "code" | "ai_assist";
+  photo_requirement_note: string | null;
+  verification_mode: VerificationMode;
   poll_questions: PollQuestion[];
   offline_codes: OfflineCodeItem[];
   available_codes_count: number;
+
+  participant_note: string | null;
+
   status: "pending_moderation" | "approved" | "rejected";
   moderation_comment: string | null;
   ai_precheck: TaskPrecheck | null;
   auto_moderated: boolean;
   created_at: string | null;
+}
+
+export interface TaskSavePayload {
+  organizer_id: number;
+  title: string;
+  description: string;
+  category: string;
+  location_type: LocationType;
+  address_raw?: string | null;
+  address_normalized?: string | null;
+  location_zone?: string | null;
+  schedule_mode: ScheduleMode;
+  event_start_at?: string | null;
+  event_end_at?: string | null;
+  report_deadline_at: string;
+  duration_minutes?: number | null;
+  max_participants?: number | null;
+  steps_instructions: string;
+  training_material?: string | null;
+  conditions?: string;
+  criteria: string[];
+  points: number;
+  is_one_time: boolean;
+  requires_photo: boolean;
+  photo_requirement_note?: string | null;
+  verification_mode: VerificationMode;
+  poll_questions?: PollQuestion[];
+  offline_codes?: string[];
+  participant_note?: string | null;
 }
 
 export interface Submission {
@@ -67,6 +133,10 @@ export interface Submission {
   task_title: string;
   task_points: number;
   task_verification_mode: string;
+  task_conditions: string;
+  task_criteria: string[];
+  task_requires_photo: boolean;
+  task_organizer_id: number | null;
   resident_id: number;
   resident_name: string;
   report_text: string;

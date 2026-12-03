@@ -1,13 +1,23 @@
 import type {
+  AddressSuggestResponse,
   ModerationStats,
   Reward,
   Role,
   Submission,
   Task,
+  TaskSavePayload,
   User,
   UserProfile,
   UserReward,
 } from "../types";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, options);
@@ -15,11 +25,15 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     let msg = `Ошибка HTTP ${res.status}`;
     try {
       const data = await res.json();
-      if (data?.detail) msg = String(data.detail);
+      if (typeof data?.detail === "string") {
+        msg = data.detail;
+      } else if (Array.isArray(data?.detail) && data.detail.length > 0) {
+        msg = data.detail.map((item: { msg?: string }) => item.msg || "").filter(Boolean).join("; ");
+      }
     } catch {
       // ignore json parse errors
     }
-    throw new Error(msg);
+    throw new ApiError(msg, res.status);
   }
   return res.json() as Promise<T>;
 }
@@ -29,47 +43,24 @@ export const api = {
 
   getProfile: (userId: number) => request<UserProfile>(`/api/users/${userId}/profile`),
 
-  getTasks: (role: Role, status?: string) => {
+  suggestAddresses: (query: string) =>
+    request<AddressSuggestResponse>(`/api/addresses/suggest?q=${encodeURIComponent(query)}`),
+
+  getTasks: (role: Role, status?: string, organizerId?: number) => {
     const params = new URLSearchParams({ role });
     if (status) params.set("status", status);
+    if (typeof organizerId === "number") params.set("organizer_id", String(organizerId));
     return request<Task[]>(`/api/tasks?${params.toString()}`);
   },
 
-  createTask: (payload: {
-    organizer_id: number;
-    title: string;
-    description: string;
-    category: string;
-    conditions: string;
-    points: number;
-    deadline: string;
-    is_one_time: boolean;
-    requires_photo: boolean;
-    verification_mode: string;
-    poll_questions?: { id: string; question: string; options: string[] }[];
-    offline_codes?: string[];
-  }) =>
+  createTask: (payload: TaskSavePayload) =>
     request<Task>("/api/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
 
-  updateTask: (
-    taskId: number,
-    payload: {
-      organizer_id: number;
-      title: string;
-      description: string;
-      category: string;
-      conditions: string;
-      points: number;
-      deadline: string;
-      is_one_time: boolean;
-      requires_photo: boolean;
-      verification_mode: string;
-    }
-  ) =>
+  updateTask: (taskId: number, payload: TaskSavePayload) =>
     request<Task>(`/api/tasks/${taskId}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -116,9 +107,12 @@ export const api = {
     });
   },
 
-  getSubmissions: (status?: string) => {
-    const query = status ? `?status=${encodeURIComponent(status)}` : "";
-    return request<Submission[]>(`/api/submissions${query}`);
+  getSubmissions: (opts?: { status?: string; organizerId?: number }) => {
+    const params = new URLSearchParams();
+    if (opts?.status) params.set("status", opts.status);
+    if (typeof opts?.organizerId === "number") params.set("organizer_id", String(opts.organizerId));
+    const qs = params.toString();
+    return request<Submission[]>(`/api/submissions${qs ? `?${qs}` : ""}`);
   },
 
   reviewSubmission: (
