@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.models import PointTransaction, Submission, Task
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
 KAZAN_TZ = timezone(timedelta(hours=3))
 MIN_REPORT_LENGTH = 20
@@ -57,7 +58,7 @@ def _get_gigachat_token() -> str | None:
 
     scope = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS").strip()
     try:
-        with httpx.Client(verify=False, timeout=5.0) as client:
+        with httpx.Client(verify=False, timeout=8.0) as client:
             resp = client.post(
                 "https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
                 headers={
@@ -87,7 +88,7 @@ def _call_gigachat_json(system_prompt: str, user_prompt: str) -> dict[str, Any] 
         return None
     model = os.getenv("GIGACHAT_MODEL", "GigaChat").strip()
     try:
-        with httpx.Client(verify=False, timeout=6.5) as client:
+        with httpx.Client(verify=False, timeout=12.0) as client:
             resp = client.post(
                 "https://gigachat.devices.sberbank.ru/api/v1/chat/completions",
                 headers={
