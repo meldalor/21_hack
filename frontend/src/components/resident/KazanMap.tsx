@@ -131,7 +131,7 @@ export function KazanMap({
 
         tasks.forEach((task) => {
           (task.coordinates || []).forEach((coord) => {
-            if (typeof coord.lat !== "number" || typeof coord.lng !== "number") return;
+            if (!Number.isFinite(coord.lat) || !Number.isFinite(coord.lng)) return;
             const pair: [number, number] = [coord.lng, coord.lat];
             allCoords.push(pair);
 
@@ -155,10 +155,23 @@ export function KazanMap({
           map.setCenter(allCoords[0]);
           map.setZoom(14);
         } else if (allCoords.length > 1) {
-          const avgLng = allCoords.reduce((acc, c) => acc + c[0], 0) / allCoords.length;
-          const avgLat = allCoords.reduce((acc, c) => acc + c[1], 0) / allCoords.length;
-          map.setCenter([avgLng, avgLat]);
-          map.setZoom(12);
+          let [west, south] = allCoords[0];
+          let [east, north] = allCoords[0];
+          for (const [lng, lat] of allCoords) {
+            west = Math.min(west, lng);
+            east = Math.max(east, lng);
+            south = Math.min(south, lat);
+            north = Math.max(north, lat);
+          }
+          if (west === east && south === north) {
+            map.setCenter(allCoords[0]);
+            map.setZoom(14);
+          } else {
+            map.fitBounds(
+              { southWest: [west, south], northEast: [east, north] },
+              { padding: { top: 48, bottom: 32, left: 32, right: 32 }, maxZoom: 15 },
+            );
+          }
         } else {
           map.setCenter(KAZAN_CENTER);
           map.setZoom(12);

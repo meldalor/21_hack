@@ -45,8 +45,8 @@ export const api = {
 
   getProfile: (userId: number) => request<UserProfile>(`/api/users/${userId}/profile`),
 
-  suggestAddresses: (query: string) =>
-    request<AddressSuggestResponse>(`/api/addresses/suggest?q=${encodeURIComponent(query)}`),
+  suggestAddresses: (query: string, signal?: AbortSignal) =>
+    request<AddressSuggestResponse>(`/api/addresses/suggest?q=${encodeURIComponent(query)}`, { signal }),
 
   getTasks: (role: Role, status?: string, organizerId?: number, residentId?: number) => {
     const params = new URLSearchParams({ role });
