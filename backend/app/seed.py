@@ -11,6 +11,7 @@ from app.models import (
     User,
     UserReward,
 )
+from app.seed_organizers import seed_organizer_examples
 
 
 def seed_database(db: Session, force_reset: bool = False) -> None:
@@ -26,6 +27,8 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         db.commit()
 
     if db.query(User).count() > 0:
+        seed_organizer_examples(db)
+        db.commit()
         return
 
     resident = User(
@@ -404,4 +407,5 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         ),
     ]
     db.add_all(rewards)
+    seed_organizer_examples(db)
     db.commit()

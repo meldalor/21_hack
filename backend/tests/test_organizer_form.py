@@ -160,6 +160,39 @@ def test_fixed_schedule_requires_time_and_deadline_after_end():
         assert "Укажите время" in no_time.json()["detail"]
 
 
+def test_demo_organizations_have_separate_cabinets():
+    with TestClient(app) as client:
+        assert client.post("/api/demo/reset").status_code == 200
+        organizers = {
+            user["name"]: user["id"] for user in client.get("/api/users").json() if user["role"] == "organizer"
+        }
+        school_id = organizers["Школа 21"]
+        bike_id = organizers["Велобюро «Круг»"]
+        assert "Дирекция парков и скверов" in organizers
+
+        for organizer_id in (school_id, bike_id):
+            tasks = client.get("/api/tasks", params={"role": "organizer", "organizer_id": organizer_id}).json()
+            assert {task["organizer_id"] for task in tasks} == {organizer_id}
+            submissions = client.get("/api/submissions", params={"organizer_id": organizer_id}).json()
+            assert {sub["task_organizer_id"] for sub in submissions} == {organizer_id}
+            assert all(sub["status"] == "pending_organizer" for sub in submissions)
+
+        payload = _base_task_payload(
+            organizer_id=school_id,
+            location_type="online",
+            report_deadline_at=(datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+        )
+        response = client.post("/api/tasks", json=payload)
+        assert response.status_code == 201
+        assert response.json()["organizer_id"] == school_id
+        assert client.post("/api/tasks", json={**payload, "organizer_id": 1}).status_code == 422
+
+    with TestClient(app) as client:
+        users = client.get("/api/users").json()
+        assert [user["id"] for user in users if user["name"] == "Школа 21"] == [school_id]
+        assert len(client.get("/api/submissions", params={"organizer_id": school_id}).json()) == 1
+
+
 def _base_task_payload(**overrides):
     data = {
         "organizer_id": 2,

@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { ClipboardList, PlusCircle, Inbox } from "lucide-react";
 import { api } from "../api/client";
-import type { Submission, Task } from "../types";
+import type { Submission, Task, User } from "../types";
 import { MyTasksTab } from "../components/organizer/MyTasksTab";
 import { OrganizerTaskDetail } from "../components/organizer/OrganizerTaskDetail";
 import { TaskFormTab } from "../components/organizer/TaskFormTab";
 import { ReportsQueueTab } from "../components/organizer/ReportsQueueTab";
 
 interface Props {
+  organizer: User;
   refreshTick: number;
   onDataChange: () => void;
 }
 
 type OrganizerTab = "my_tasks" | "create_task" | "reports_queue";
 
-export function OrganizerPage({ refreshTick, onDataChange }: Props) {
+export function OrganizerPage({ organizer, refreshTick, onDataChange }: Props) {
+  const organizerId = organizer.id;
   const [activeTab, setActiveTab] = useState<OrganizerTab>("my_tasks");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
@@ -22,18 +24,21 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [reportsTaskFilter, setReportsTaskFilter] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   const load = useCallback(async () => {
     const [t, s] = await Promise.all([
-      api.getTasks("organizer", undefined, 2),
-      api.getSubmissions({ organizerId: 2 }),
+      api.getTasks("organizer", undefined, organizerId),
+      api.getSubmissions({ organizerId }),
     ]);
     setTasks(t);
     setSubmissions(s);
-  }, []);
+    setLoadError(false);
+  }, [organizerId]);
 
   useEffect(() => {
-    load();
+    load().catch(() => setLoadError(true)).finally(() => setLoading(false));
   }, [load, refreshTick]);
 
   const selectedTask = selectedTaskId !== null ? tasks.find((t) => t.id === selectedTaskId) ?? null : null;
@@ -49,12 +54,7 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-bold text-[var(--kzn-navy)]">Кабинет организатора</h1>
-        <p className="text-sm text-slate-600">
-          Управление городскими заданиями, отправка на модерацию и проверка отчётов жителей
-        </p>
-      </div>
+      <h1 className="text-2xl font-bold text-[var(--kzn-navy)] sm:text-[28px]">{organizer.name}</h1>
 
       {/* Subpage navigation (3 subpages) */}
       <nav className="flex flex-wrap gap-2 rounded-2xl border border-[var(--kzn-border)] bg-white p-1.5">
@@ -137,7 +137,11 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
         </div>
       )}
 
-      {activeTab === "my_tasks" && selectedTask ? (
+      {activeTab !== "create_task" && loading ? (
+        <p role="status" className="py-5 text-sm text-slate-600">Загрузка кабинета…</p>
+      ) : activeTab !== "create_task" && loadError ? (
+        <p role="alert" className="py-5 text-sm text-red-800">Не удалось загрузить задания и отчёты.</p>
+      ) : activeTab === "my_tasks" && selectedTask ? (
         <OrganizerTaskDetail
           task={selectedTask}
           submissions={submissions}
@@ -172,6 +176,7 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
         />
       ) : activeTab === "create_task" ? (
         <TaskFormTab
+          organizerId={organizerId}
           editingTask={editingTask}
           onCancelEdit={() => {
             setEditingTask(null);

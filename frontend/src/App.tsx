@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { RotateCcw, ShieldCheck, Smartphone, Briefcase } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { RotateCcw, ShieldCheck, Smartphone, Briefcase, Check, ChevronDown } from "lucide-react";
 import { api } from "./api/client";
 import type { ModerationStats, Role, User } from "./types";
 import { ResidentPage } from "./pages/ResidentPage";
@@ -14,10 +14,14 @@ const ROLE_META: { role: Role; label: string; subtitle: string; icon: typeof Sma
 
 export default function App() {
   const [role, setRole] = useState<Role>("resident");
+  const [organizerId, setOrganizerId] = useState<number | null>(null);
+  const [organizersOpen, setOrganizersOpen] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
   const [stats, setStats] = useState<ModerationStats | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [resetting, setResetting] = useState(false);
+  const organizerMenuRef = useRef<HTMLDivElement>(null);
+  const organizerButtonRef = useRef<HTMLButtonElement>(null);
 
   const loadHeaderData = useCallback(async () => {
     try {
@@ -33,6 +37,27 @@ export default function App() {
     loadHeaderData();
   }, [loadHeaderData, refreshTick]);
 
+  useEffect(() => {
+    if (!organizersOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !organizerMenuRef.current?.contains(event.target)) {
+        setOrganizersOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOrganizersOpen(false);
+        organizerButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [organizersOpen]);
+
   const triggerRefresh = useCallback(() => {
     setRefreshTick((t) => t + 1);
   }, []);
@@ -47,7 +72,12 @@ export default function App() {
     }
   };
 
-  const currentUser = users.find((u) => u.role === role);
+  const organizers = users.filter((user) => user.role === "organizer");
+  const organizer = organizers.find((user) => user.id === organizerId) ?? organizers[0];
+  const currentUser = role === "organizer" ? organizer : users.find((user) => user.role === role);
+  const headerCaption = role === "organizer"
+    ? currentUser?.department
+    : [currentUser?.name, currentUser?.department].filter(Boolean).join(" · ");
 
   return (
     <div className="min-h-screen bg-[var(--kzn-bg)] text-[var(--kzn-text)]">
@@ -66,28 +96,39 @@ export default function App() {
                 </span>
               </div>
               <div className="text-xs text-slate-300">
-                {currentUser ? `${currentUser.name} · ${currentUser.department ?? ""}` : "Демо-прототип"}
+                {headerCaption || "Демо-прототип"}
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <nav className="flex rounded-xl bg-white/10 p-1">
+            <nav aria-label="Роли" className="relative flex max-w-full rounded-xl bg-white/10 p-1">
               {ROLE_META.map((item) => {
                 const Icon = item.icon;
                 const active = role === item.role;
+                const isOrganizer = item.role === "organizer";
                 const badgeCount =
                   item.role === "moderator"
                     ? (stats?.pending_tasks ?? 0) + (stats?.escalated_submissions ?? 0)
-                    : item.role === "organizer"
+                    : isOrganizer && !active
                     ? stats?.pending_organizer_submissions ?? 0
                     : 0;
-                return (
+                const button = (
                   <button
-                    key={item.role}
                     type="button"
-                    onClick={() => setRole(item.role)}
-                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+                    ref={isOrganizer ? organizerButtonRef : undefined}
+                    aria-current={active ? "true" : undefined}
+                    aria-expanded={isOrganizer ? organizersOpen : undefined}
+                    aria-controls={isOrganizer && organizersOpen ? "organizer-switcher" : undefined}
+                    onClick={() => {
+                      if (isOrganizer) {
+                        setOrganizersOpen((open) => !open);
+                      } else {
+                        setOrganizersOpen(false);
+                        setRole(item.role);
+                      }
+                    }}
+                    className={`flex items-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-semibold transition sm:gap-1.5 sm:px-3 sm:text-sm ${
                       active
                         ? "bg-[var(--kzn-green)] text-white shadow-sm"
                         : "text-slate-200 hover:bg-white/10"
@@ -95,6 +136,7 @@ export default function App() {
                   >
                     <Icon className="h-4 w-4" />
                     <span>{item.label}</span>
+                    {isOrganizer && <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 opacity-80" />}
                     {badgeCount > 0 && (
                       <span
                         className={`rounded-full px-1.5 py-0.2 text-[11px] font-bold ${
@@ -105,6 +147,48 @@ export default function App() {
                       </span>
                     )}
                   </button>
+                );
+                return (
+                  <div key={item.role} ref={isOrganizer ? organizerMenuRef : undefined}>
+                    {button}
+                    {isOrganizer && organizersOpen && (
+                      <div
+                        id="organizer-switcher"
+                        className="absolute left-0 top-full z-40 mt-2 w-72 max-w-full rounded-xl border border-[var(--kzn-border)] bg-white p-1.5 text-[var(--kzn-navy)] shadow-lg"
+                      >
+                        {organizers.length === 0 && (
+                          <p className="px-3 py-2 text-sm text-slate-600">Организации пока недоступны</p>
+                        )}
+                        {organizers.map((organization) => {
+                          const selected = active && organizer?.id === organization.id;
+                          return (
+                            <button
+                              key={organization.id}
+                              type="button"
+                              aria-current={selected ? "true" : undefined}
+                              onClick={() => {
+                                setOrganizerId(organization.id);
+                                setRole("organizer");
+                                setOrganizersOpen(false);
+                                organizerButtonRef.current?.focus();
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left hover:bg-[var(--kzn-bg)] ${
+                                selected ? "bg-[var(--kzn-secondary-bg)]" : ""
+                              }`}
+                            >
+                              <span className="min-w-0">
+                                <span className="block text-sm font-semibold">{organization.name}</span>
+                                {organization.department && (
+                                  <span className="mt-0.5 block text-xs text-slate-600">{organization.department}</span>
+                                )}
+                              </span>
+                              {selected && <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </nav>
@@ -125,7 +209,9 @@ export default function App() {
 
       <main className="mx-auto max-w-6xl px-4 py-6">
         {role === "resident" && <ResidentPage refreshTick={refreshTick} onDataChange={triggerRefresh} />}
-        {role === "organizer" && <OrganizerPage refreshTick={refreshTick} onDataChange={triggerRefresh} />}
+        {role === "organizer" && organizer && (
+          <OrganizerPage key={organizer.id} organizer={organizer} refreshTick={refreshTick} onDataChange={triggerRefresh} />
+        )}
         {role === "moderator" && <ModeratorPage refreshTick={refreshTick} onDataChange={triggerRefresh} />}
       </main>
     </div>

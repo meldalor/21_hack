@@ -2,29 +2,16 @@ import { useState } from "react";
 import {
   ArrowLeft,
   Edit3,
-  CheckCircle2,
   Flag,
-  MapPin,
-  Clock,
-  Timer,
   Camera,
-  Users,
   BookOpen,
   Info,
-  AlertTriangle,
-  Hourglass,
   Inbox,
 } from "lucide-react";
 import type { Submission, Task } from "../../types";
-import {
-  formatDurationHuman,
-  formatLocationSummary,
-  formatPointsLabel,
-  formatReportAcceptHuman,
-  formatStartTimeHuman,
-  formatVerificationMode,
-} from "../../utils/taskFormat";
+import { formatVerificationMode } from "../../utils/taskFormat";
 import { AgentTraceBox } from "../AgentTraceBox";
+import { OrganizerTaskOverview } from "./OrganizerTaskOverview";
 
 interface Props {
   task: Task;
@@ -34,13 +21,6 @@ interface Props {
   onComplete: (task: Task) => Promise<void>;
   onOpenReports: (taskId: number) => void;
 }
-
-const STATUS_META: Record<string, { text: string; cls: string; icon: typeof Hourglass }> = {
-  pending_moderation: { text: "На модерации", cls: "bg-amber-100 text-amber-900", icon: Hourglass },
-  approved: { text: "Опубликовано", cls: "bg-emerald-100 text-emerald-800", icon: CheckCircle2 },
-  rejected: { text: "Возвращено на доработку", cls: "bg-red-100 text-red-800", icon: AlertTriangle },
-  completed: { text: "Завершено", cls: "bg-slate-200 text-slate-800", icon: Flag },
-};
 
 export function OrganizerTaskDetail({
   task,
@@ -52,10 +32,6 @@ export function OrganizerTaskDetail({
 }: Props) {
   const [confirmingComplete, setConfirmingComplete] = useState(false);
   const [completing, setCompleting] = useState(false);
-
-  const st = STATUS_META[task.status] ?? STATUS_META.pending_moderation;
-  const StatusIcon = st.icon;
-  const durationHuman = formatDurationHuman(task.duration_minutes);
 
   const taskSubs = submissions.filter((s) => s.task_id === task.id);
   const pendingCount = taskSubs.filter((s) => s.status === "pending_organizer").length;
@@ -73,54 +49,25 @@ export function OrganizerTaskDetail({
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
-      {/* Header & actions */}
-      <section className="kzn-card p-5 sm:p-6 space-y-4">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--kzn-blue)] hover:underline sm:text-sm"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          <span>Назад к «Моим заданиям»</span>
-        </button>
+      <button
+        type="button"
+        onClick={onBack}
+        className="flex items-center gap-1.5 text-sm font-semibold text-[var(--kzn-blue)] hover:underline"
+      >
+        <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+        Мои задания
+      </button>
 
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${st.cls}`}>
-                <StatusIcon className="h-3.5 w-3.5" />
-                {st.text}
-              </span>
-              <span className="text-xs text-[var(--kzn-muted)]">Задание #{task.id}</span>
-            </div>
-            <h2 className="text-xl font-bold text-[var(--kzn-navy)]">{task.title}</h2>
-          </div>
+      <section className="kzn-card space-y-4 p-5 sm:p-6">
+        <OrganizerTaskOverview task={task} />
 
-          <div className="shrink-0 rounded-xl bg-[var(--kzn-green-soft)] px-4 py-2 text-right">
-            <div className="text-lg font-bold text-[var(--kzn-green)]">+{formatPointsLabel(task.points)}</div>
-            <div className="text-[11px] text-emerald-700">
-              {task.is_one_time ? "одноразовое" : "многоразовое"}
-            </div>
-          </div>
-        </div>
+        {taskSubs.length > pendingCount && (
+          <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
+            <span>Отчётов {taskSubs.length}</span>
+            {approvedCount > 0 && <span>Подтверждено {approvedCount}</span>}
+          </p>
+        )}
 
-        {/* Summary stats for this task */}
-        <div className="grid grid-cols-3 gap-3 rounded-xl bg-[var(--kzn-bg)] p-3 text-center text-xs">
-          <div>
-            <div className="text-lg font-bold text-[var(--kzn-navy)]">{taskSubs.length}</div>
-            <div className="text-[var(--kzn-muted)]">Всего отчётов</div>
-          </div>
-          <div>
-            <div className="text-lg font-bold text-[var(--kzn-blue)]">{pendingCount}</div>
-            <div className="text-[var(--kzn-muted)]">Ждут проверки</div>
-          </div>
-          <div>
-            <div className="text-lg font-bold text-[var(--kzn-green)]">{approvedCount}</div>
-            <div className="text-[var(--kzn-muted)]">Подтверждено</div>
-          </div>
-        </div>
-
-        {/* Organizer action buttons */}
         <div className="flex flex-wrap items-center gap-2.5 pt-1">
           {task.status !== "completed" && (
             <button
@@ -129,7 +76,7 @@ export function OrganizerTaskDetail({
               className="kzn-btn-primary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm"
             >
               <Edit3 className="h-4 w-4" />
-              <span>Редактировать (отправить на модерацию)</span>
+              <span>{task.status === "rejected" ? "Исправить" : "Редактировать"}</span>
             </button>
           )}
 
@@ -183,7 +130,6 @@ export function OrganizerTaskDetail({
         )}
       </section>
 
-      {/* Moderation comment & AI Precheck */}
       {task.moderation_comment && (
         <div
           className={`rounded-2xl border p-4 text-sm ${
@@ -197,84 +143,30 @@ export function OrganizerTaskDetail({
         </div>
       )}
 
-      {task.ai_precheck && (
-        <AgentTraceBox
-          title="Результат ИИ-премодерации заявки"
-          summary={task.ai_precheck.summary}
-          verdict={`${task.ai_precheck.verdict} · риск ${task.ai_precheck.risk_level}`}
-          confidence={task.ai_precheck.confidence}
-          trace={task.ai_precheck.trace}
-        />
-      )}
-
-      {/* Full Task Content */}
       <section className="kzn-card p-5 sm:p-6 space-y-5 text-sm">
-        <div className="grid gap-3 rounded-xl bg-[var(--kzn-bg)] p-4 sm:grid-cols-2">
-          <div>
-            <div className="text-xs font-semibold text-[var(--kzn-muted)]">Место и формат</div>
-            <div className="mt-1 inline-flex items-start gap-1.5 font-medium text-[var(--kzn-navy)]">
-              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />
-              <span>{formatLocationSummary(task)}</span>
-            </div>
-          </div>
-          <div>
-            <div className="text-xs font-semibold text-[var(--kzn-muted)]">Время проведения</div>
-            <div className="mt-1 font-medium text-[var(--kzn-navy)]">{formatStartTimeHuman(task)}</div>
-          </div>
-          <div>
-            <div className="text-xs font-semibold text-[var(--kzn-muted)]">Срок отправки отчёта</div>
-            <div className="mt-1 inline-flex items-center gap-1.5 font-medium text-[var(--kzn-navy)]">
-              <Clock className="h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />
-              <span>{formatReportAcceptHuman(task)}</span>
-            </div>
-          </div>
-          <div>
-            <div className="text-xs font-semibold text-[var(--kzn-muted)]">Способ подтверждения</div>
-            <div className="mt-1 font-medium text-[var(--kzn-navy)]">
-              {formatVerificationMode(task.verification_mode)}
-            </div>
-          </div>
-          {durationHuman && (
-            <div>
-              <div className="text-xs font-semibold text-[var(--kzn-muted)]">Примерная длительность</div>
-              <div className="mt-1 inline-flex items-center gap-1.5 font-medium text-[var(--kzn-navy)]">
-                <Timer className="h-4 w-4 text-[var(--kzn-blue)]" />
-                <span>{durationHuman}</span>
-              </div>
-            </div>
-          )}
-          {task.max_participants && (
-            <div>
-              <div className="text-xs font-semibold text-[var(--kzn-muted)]">Количество мест</div>
-              <div className="mt-1 inline-flex items-center gap-1.5 font-medium text-[var(--kzn-navy)]">
-                <Users className="h-4 w-4 text-[var(--kzn-blue)]" />
-                <span>До {task.max_participants} участников</span>
-              </div>
-            </div>
-          )}
-        </div>
-
         <div>
-          <h3 className="text-xs font-bold uppercase tracking-wide text-[var(--kzn-muted)]">Описание и цель</h3>
+          <h3 className="text-base font-semibold text-[var(--kzn-navy)]">О задании</h3>
           <p className="mt-1.5 text-[var(--kzn-navy)]">{task.description}</p>
         </div>
 
         {task.steps_instructions && (
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wide text-[var(--kzn-muted)]">Как выполнить</h3>
+            <h3 className="text-base font-semibold text-[var(--kzn-navy)]">Как выполнить</h3>
             <p className="mt-1.5 whitespace-pre-line text-[var(--kzn-navy)]">{task.steps_instructions}</p>
           </div>
         )}
 
         <div>
-          <h3 className="text-xs font-bold uppercase tracking-wide text-[var(--kzn-muted)]">
-            Условия выполнения и критерии проверки
-          </h3>
+          <h3 className="text-base font-semibold text-[var(--kzn-navy)]">Как подтвердить выполнение</h3>
+          <p className="mt-1.5 text-slate-700">{formatVerificationMode(task.verification_mode)}</p>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-[var(--kzn-navy)]">
             {task.criteria.map((c, idx) => (
               <li key={idx}>{c}</li>
             ))}
           </ul>
+          <p className="mt-2 text-slate-700">
+            {task.is_one_time ? "Баллы начисляются один раз." : "Задание можно выполнить повторно."}
+          </p>
           {task.requires_photo && (
             <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800">
               <Camera className="h-3.5 w-3.5" />
@@ -312,6 +204,16 @@ export function OrganizerTaskDetail({
           </div>
         )}
       </section>
+
+      {task.ai_precheck && (
+        <AgentTraceBox
+          title="Результат ИИ-премодерации заявки"
+          summary={task.ai_precheck.summary}
+          verdict={`${task.ai_precheck.verdict} · риск ${task.ai_precheck.risk_level}`}
+          confidence={task.ai_precheck.confidence}
+          trace={task.ai_precheck.trace}
+        />
+      )}
     </div>
   );
 }

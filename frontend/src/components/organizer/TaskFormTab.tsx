@@ -12,6 +12,7 @@ import { FieldHelpTooltip } from "./FieldHelpTooltip";
 import { AddressAutocomplete } from "./AddressAutocomplete";
 
 interface Props {
+  organizerId: number;
   editingTask: Task | null;
   onCancelEdit: () => void;
   onSaved: (task: Task) => void;
@@ -37,7 +38,7 @@ function getDefaultFutureDate(): string {
   return getKazanDate(7);
 }
 
-export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks }: Props) {
+export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, onGoToMyTasks }: Props) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("subbotnik");
@@ -298,7 +299,7 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
     const cleanCriteria = criteria.map((c) => c.trim()).filter(Boolean);
     const effEndDate = endDate || startDate;
     const payload = {
-      organizer_id: 2,
+      organizer_id: organizerId,
       title: title.trim(),
       description: description.trim(),
       category,
