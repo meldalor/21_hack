@@ -172,12 +172,5 @@ export const api = {
 
   getStats: () => request<ModerationStats>("/api/stats"),
 
-  setAutoApprove: (enabled: boolean) =>
-    request<{ auto_approve_safe_tasks: boolean }>("/api/settings/auto-approve", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled }),
-    }),
-
   resetDemo: () => request<{ status: string }>("/api/demo/reset", { method: "POST" }),
 };

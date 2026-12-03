@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Plus, Trash2, Clock, Sparkles } from "lucide-react";
+import { Plus, Trash2, Clock, Sparkles } from "lucide-react";
 import { ApiError, api } from "../../api/client";
 import type { LocationType, ScheduleMode, Task, VerificationMode } from "../../types";
 import {
@@ -369,29 +369,17 @@ export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, o
     return (
       <div className="kzn-card mx-auto max-w-2xl p-6 text-center space-y-4">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
-          {submittedTask.status === "approved" ? (
-            <CheckCircle2 className="h-6 w-6 text-[var(--kzn-green)]" />
-          ) : (
-            <Clock className="h-6 w-6" />
-          )}
+          <Clock className="h-6 w-6" />
         </div>
         <div>
-          <span
-            className={`inline-block rounded-full px-3 py-1 text-xs font-bold ${
-              submittedTask.status === "approved"
-                ? "bg-emerald-100 text-emerald-800"
-                : "bg-amber-100 text-amber-900"
-            }`}
-          >
-            {submittedTask.status === "approved" ? "Автосогласовано" : "На модерации"}
+          <span className="inline-block rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
+            На модерации
           </span>
           <h2 className="mt-3 text-lg font-bold text-slate-900">
             Задание «{submittedTask.title}» отправлено
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            {submittedTask.status === "approved"
-              ? "Задание автоматически прошло правила модерации и уже доступно жителям."
-              : "Заявка появилась в очереди модератора. Житель увидит задание в каталоге сразу после согласования."}
+            Заявка появилась в очереди модератора. Житель увидит задание в каталоге сразу после согласования.
           </p>
         </div>
         <div className="flex flex-wrap justify-center gap-3 pt-2">

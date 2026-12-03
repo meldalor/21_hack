@@ -281,9 +281,11 @@ def test_full_hackathon_case2_flow():
         assert ai_sub.json()["submission"]["auto_processed"] is True
         assert ai_sub.json()["points_awarded"] == 15
 
-        # 8. Auto-approve safe tasks toggle for moderator
-        client.patch("/api/settings/auto-approve", json={"enabled": True})
-        auto_task = client.post(
+        # 8. Auto-approve endpoint is removed; new tasks always require manual moderation
+        removed_toggle = client.patch("/api/settings/auto-approve", json={"enabled": True})
+        assert removed_toggle.status_code == 404
+
+        new_task = client.post(
             "/api/tasks",
             json={
                 "organizer_id": 2,
@@ -303,12 +305,14 @@ def test_full_hackathon_case2_flow():
                 "verification_mode": "ai_assist",
             },
         )
-        assert auto_task.status_code == 201
-        assert auto_task.json()["status"] == "approved"
-        assert auto_task.json()["auto_moderated"] is True
+        assert new_task.status_code == 201
+        assert new_task.json()["status"] == "pending_moderation"
+        assert "auto_moderated" not in new_task.json()
 
-        # 9. Moderation stats reflect automation & caught duplicates
+        # 9. Moderation stats reflect automation & caught duplicates (without auto-approve fields)
         stats = client.get("/api/stats").json()
         assert stats["total_submissions"] >= 9
         assert stats["automation_rate_percent"] >= 50
         assert stats["duplicates_caught"] >= 2
+        assert "auto_approve_safe_tasks" not in stats
+        assert "auto_moderated_tasks" not in stats

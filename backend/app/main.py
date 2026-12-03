@@ -21,7 +21,6 @@ from app.addresses import (
 )
 from app.database import BASE_DIR, SessionLocal, get_db, init_db
 from app.models import (
-    PlatformSetting,
     PointTransaction,
     Reward,
     Submission,
@@ -207,10 +206,6 @@ class RedeemRequest(BaseModel):
     user_id: int = 1
 
 
-class AutoApproveSettingRequest(BaseModel):
-    enabled: bool
-
-
 # ---------- Helpers ----------
 
 
@@ -221,11 +216,6 @@ def _parse_json(raw: str | None, default: Any) -> Any:
         return json.loads(raw)
     except json.JSONDecodeError:
         return default
-
-
-def _get_auto_approve_enabled(db: Session) -> bool:
-    setting = db.query(PlatformSetting).filter(PlatformSetting.key == "auto_approve_safe_tasks").first()
-    return setting is not None and setting.value.lower() == "true"
 
 
 def _verify_task_address(address: str) -> dict[str, Any]:
@@ -460,7 +450,6 @@ def _serialize_task(task: Task, include_codes: bool = False) -> dict[str, Any]:
         "status": task.status,
         "moderation_comment": task.moderation_comment,
         "ai_precheck": _parse_json(task.ai_precheck_json, None),
-        "auto_moderated": task.auto_moderated,
         "created_at": task.created_at.isoformat() if task.created_at else None,
     }
 
@@ -956,16 +945,6 @@ def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
     precheck = run_task_premoderation(db, task)
     task.ai_precheck_json = json.dumps(precheck, ensure_ascii=False)
 
-    if (
-        _get_auto_approve_enabled(db)
-        and precheck["verdict"] == "approve"
-        and precheck["risk_level"] == "low"
-        and precheck["confidence"] >= 0.85
-    ):
-        task.status = "approved"
-        task.auto_moderated = True
-        task.moderation_comment = "Автосогласовано по правилам модерации (низкий риск, без замечаний)."
-
     db.commit()
     db.refresh(task)
     return _serialize_task(task, include_codes=True)
@@ -992,7 +971,6 @@ def update_and_resubmit_task(task_id: int, payload: TaskCreate, db: Session = De
         )
     task.status = "pending_moderation"
     task.moderation_comment = None
-    task.auto_moderated = False
 
     precheck = run_task_premoderation(db, task)
     task.ai_precheck_json = json.dumps(precheck, ensure_ascii=False)
@@ -1023,7 +1001,6 @@ def moderate_task(task_id: int, payload: TaskModerationRequest, db: Session = De
         raise HTTPException(status_code=400, detail="При возврате/отклонении укажите причину")
 
     task.status = payload.decision
-    task.auto_moderated = False
     task.moderation_comment = (
         payload.comment.strip()
         if payload.comment.strip()
@@ -1278,7 +1255,6 @@ def redeem_reward(reward_id: int, payload: RedeemRequest, db: Session = Depends(
 def get_moderation_stats(db: Session = Depends(get_db)):
     total_tasks = db.query(Task).count()
     pending_tasks = db.query(Task).filter(Task.status == "pending_moderation").count()
-    auto_moderated_tasks = db.query(Task).filter(Task.auto_moderated.is_(True)).count()
 
     total_subs = db.query(Submission).count()
     auto_subs = db.query(Submission).filter(Submission.auto_processed.is_(True)).count()
@@ -1290,26 +1266,13 @@ def get_moderation_stats(db: Session = Depends(get_db)):
     return {
         "total_tasks": total_tasks,
         "pending_tasks": pending_tasks,
-        "auto_moderated_tasks": auto_moderated_tasks,
         "total_submissions": total_subs,
         "auto_processed_submissions": auto_subs,
         "automation_rate_percent": automation_rate,
         "escalated_submissions": escalated_subs,
         "pending_organizer_submissions": pending_org_subs,
         "duplicates_caught": duplicates_caught,
-        "auto_approve_safe_tasks": _get_auto_approve_enabled(db),
     }
-
-
-@app.patch("/api/settings/auto-approve")
-def toggle_auto_approve(payload: AutoApproveSettingRequest, db: Session = Depends(get_db)):
-    setting = db.query(PlatformSetting).filter(PlatformSetting.key == "auto_approve_safe_tasks").first()
-    if not setting:
-        setting = PlatformSetting(key="auto_approve_safe_tasks", value="false")
-        db.add(setting)
-    setting.value = "true" if payload.enabled else "false"
-    db.commit()
-    return {"auto_approve_safe_tasks": payload.enabled}
 
 
 @app.post("/api/demo/reset")
