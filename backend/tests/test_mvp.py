@@ -140,7 +140,7 @@ def test_full_hackathon_case2_flow():
         assert review_ok.json()["points_awarded"] == 25
         assert review_ok.json()["resident_balance"] == 25
 
-        # Duplicate photo upload -> caught by SHA-256 anti-fraud -> escalated to moderator
+        # Duplicate photo upload -> caught by SHA-256 anti-fraud -> routed to organizer with duplicate_flag
         dup_photo_sub = client.post(
             "/api/tasks/1/submit",
             data={
@@ -150,8 +150,17 @@ def test_full_hackathon_case2_flow():
             files={"photo": ("park_copy.png", sample_photo, "image/png")},
         )
         assert dup_photo_sub.status_code == 201
-        assert dup_photo_sub.json()["submission"]["status"] == "escalated_moderator"
+        assert dup_photo_sub.json()["submission"]["status"] == "pending_organizer"
         assert dup_photo_sub.json()["submission"]["duplicate_flag"] is True
+
+        # Organizer escalates suspicious duplicate to moderator
+        dup_sub_id = dup_photo_sub.json()["submission"]["id"]
+        esc = client.patch(
+            f"/api/submissions/{dup_sub_id}/review",
+            json={"decision": "escalated_moderator", "comment": "Спорный дубль фото, нужна проверка модератора."},
+        )
+        assert esc.status_code == 200
+        assert esc.json()["submission"]["status"] == "escalated_moderator"
 
         # Repeat submission on one-time task with unique text -> even if approved, NO double points!
         repeat_sub = client.post(

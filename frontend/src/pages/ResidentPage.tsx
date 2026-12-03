@@ -34,7 +34,7 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
 
   const load = useCallback(async () => {
     const [t, p, prof] = await Promise.all([
-      api.getTasks("resident"),
+      api.getTasks("resident", undefined, undefined, 1),
       api.getParticipations(1),
       api.getProfile(1),
     ]);

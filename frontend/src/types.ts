@@ -137,7 +137,7 @@ export interface Task {
 
   participant_note: string | null;
 
-  status: "pending_moderation" | "approved" | "rejected";
+  status: "pending_moderation" | "approved" | "rejected" | "completed";
   moderation_comment: string | null;
   ai_precheck: TaskPrecheck | null;
   auto_moderated: boolean;
@@ -153,6 +153,7 @@ export interface TaskSavePayload {
   address_raw?: string | null;
   address_normalized?: string | null;
   location_zone?: string | null;
+  location_addresses?: string[];
   schedule_mode: ScheduleMode;
   event_start_at?: string | null;
   event_end_at?: string | null;

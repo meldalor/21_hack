@@ -3,6 +3,7 @@ import { ClipboardList, PlusCircle, Inbox } from "lucide-react";
 import { api } from "../api/client";
 import type { Submission, Task } from "../types";
 import { MyTasksTab } from "../components/organizer/MyTasksTab";
+import { OrganizerTaskDetail } from "../components/organizer/OrganizerTaskDetail";
 import { TaskFormTab } from "../components/organizer/TaskFormTab";
 import { ReportsQueueTab } from "../components/organizer/ReportsQueueTab";
 
@@ -17,7 +18,9 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
   const [activeTab, setActiveTab] = useState<OrganizerTab>("my_tasks");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [reportsTaskFilter, setReportsTaskFilter] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -33,8 +36,16 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
     load();
   }, [load, refreshTick]);
 
+  const selectedTask = selectedTaskId !== null ? tasks.find((t) => t.id === selectedTaskId) ?? null : null;
   const pendingReportsCount = submissions.filter((s) => s.status === "pending_organizer").length;
   const rejectedTasksCount = tasks.filter((t) => t.status === "rejected").length;
+
+  const handleCompleteTask = async (task: Task) => {
+    const updated = await api.completeTask(task.id);
+    setNotice(`Задание «${updated.title}» отмечено завершённым и скрыто из каталога новых записей.`);
+    await load();
+    onDataChange();
+  };
 
   return (
     <div className="space-y-5">
@@ -51,6 +62,7 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
           type="button"
           onClick={() => {
             setActiveTab("my_tasks");
+            setSelectedTaskId(null);
             setEditingTask(null);
             setNotice(null);
           }}
@@ -77,6 +89,7 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
           type="button"
           onClick={() => {
             setActiveTab("create_task");
+            setSelectedTaskId(null);
             setNotice(null);
           }}
           className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition sm:text-sm ${
@@ -86,14 +99,16 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
           }`}
         >
           <PlusCircle className="h-4 w-4" />
-          <span>{editingTask ? `Доработка #${editingTask.id}` : "Создать задание"}</span>
+          <span>{editingTask ? `Редактирование #${editingTask.id}` : "Создать задание"}</span>
         </button>
 
         <button
           type="button"
           onClick={() => {
             setActiveTab("reports_queue");
+            setSelectedTaskId(null);
             setEditingTask(null);
+            setReportsTaskFilter(null);
             setNotice(null);
           }}
           className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition sm:text-sm ${
@@ -122,10 +137,31 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
         </div>
       )}
 
-      {activeTab === "my_tasks" && (
+      {activeTab === "my_tasks" && selectedTask ? (
+        <OrganizerTaskDetail
+          task={selectedTask}
+          submissions={submissions}
+          onBack={() => setSelectedTaskId(null)}
+          onEdit={(task) => {
+            setEditingTask(task);
+            setSelectedTaskId(null);
+            setActiveTab("create_task");
+          }}
+          onComplete={handleCompleteTask}
+          onOpenReports={(taskId) => {
+            setReportsTaskFilter(taskId);
+            setSelectedTaskId(null);
+            setActiveTab("reports_queue");
+          }}
+        />
+      ) : activeTab === "my_tasks" ? (
         <MyTasksTab
           tasks={tasks}
-          onEditRejected={(task) => {
+          onOpenTask={(task) => {
+            setSelectedTaskId(task.id);
+            setNotice(null);
+          }}
+          onEditTask={(task) => {
             setEditingTask(task);
             setActiveTab("create_task");
           }}
@@ -134,12 +170,13 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
             setActiveTab("create_task");
           }}
         />
-      )}
-
-      {activeTab === "create_task" && (
+      ) : activeTab === "create_task" ? (
         <TaskFormTab
           editingTask={editingTask}
-          onCancelEdit={() => setEditingTask(null)}
+          onCancelEdit={() => {
+            setEditingTask(null);
+            setActiveTab("my_tasks");
+          }}
           onSaved={async () => {
             await load();
             onDataChange();
@@ -149,11 +186,11 @@ export function OrganizerPage({ refreshTick, onDataChange }: Props) {
             setActiveTab("my_tasks");
           }}
         />
-      )}
-
-      {activeTab === "reports_queue" && (
+      ) : (
         <ReportsQueueTab
           submissions={submissions}
+          filterTaskId={reportsTaskFilter}
+          onClearTaskFilter={() => setReportsTaskFilter(null)}
           onReviewed={async (msg) => {
             setNotice(msg);
             await load();

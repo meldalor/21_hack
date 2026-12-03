@@ -19,6 +19,7 @@ interface Props {
 }
 
 const PHOTO_SUPPORTED_MODES: VerificationMode[] = ["manual", "ai_assist"];
+const MAX_LOCATION_POINTS = 10;
 
 const KAZAN_CRITERIA_EXAMPLES = [
   "Указана станция метро Казани",
@@ -27,10 +28,13 @@ const KAZAN_CRITERIA_EXAMPLES = [
   "Отчёт возвращается при формальной отписке или отсутствии фактов",
 ];
 
+function getKazanDate(daysAhead = 0): string {
+  const kazanTime = Date.now() + (3 + daysAhead * 24) * 60 * 60 * 1000;
+  return new Date(kazanTime).toISOString().slice(0, 10);
+}
+
 function getDefaultFutureDate(): string {
-  const now = new Date();
-  now.setDate(now.getDate() + 7);
-  return now.toISOString().slice(0, 10);
+  return getKazanDate(7);
 }
 
 export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks }: Props) {
@@ -42,8 +46,9 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
   const [addressRaw, setAddressRaw] = useState("");
   const [addressNormalized, setAddressNormalized] = useState<string | null>(null);
   const [addressSource, setAddressSource] = useState<"demo_directory" | "external" | null>(null);
-  const [directoryUnavailable, setDirectoryUnavailable] = useState(false);
   const [locationZone, setLocationZone] = useState("");
+  const [locationAddresses, setLocationAddresses] = useState<string[]>([]);
+  const [locationSearch, setLocationSearch] = useState("");
 
   const [scheduleMode, setScheduleMode] = useState<ScheduleMode>("flexible");
   const [startDate, setStartDate] = useState(getDefaultFutureDate());
@@ -80,6 +85,7 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
     setSubmittedTask(null);
     setErrors({});
     setServerError(null);
+    setLocationSearch("");
 
     if (!editingTask) {
       setTitle("");
@@ -89,8 +95,8 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
       setAddressRaw("");
       setAddressNormalized(null);
       setAddressSource(null);
-      setDirectoryUnavailable(false);
       setLocationZone("");
+      setLocationAddresses([]);
       setScheduleMode("flexible");
       const defDate = getDefaultFutureDate();
       setStartDate(defDate);
@@ -120,8 +126,12 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
     setAddressRaw(editingTask.address_normalized || editingTask.address_raw || "");
     setAddressNormalized(editingTask.address_normalized);
     setAddressSource(editingTask.address_verified_source);
-    setDirectoryUnavailable(false);
     setLocationZone(editingTask.location_zone || "");
+    setLocationAddresses(
+      editingTask.location_type === "multi"
+        ? editingTask.coordinates.map(({ label }) => label).filter(Boolean)
+        : [],
+    );
     setScheduleMode(editingTask.schedule_mode);
 
     const startSplit = splitIsoToDateAndTime(editingTask.event_start_at);
@@ -188,16 +198,17 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
     if (!description.trim()) next.description = "Заполните описание и цель задания.";
 
     if (locationType === "address") {
-      if (directoryUnavailable) {
-        next.address = "Справочник временно недоступен";
-      } else if (!addressRaw.trim()) {
+      if (!addressRaw.trim()) {
         next.address = "Укажите адрес проведения и выберите вариант из подсказок.";
       } else if (!addressNormalized) {
         next.address = "Адрес не найден — выберите подтверждённый вариант из списка подсказок.";
       }
     } else if (locationType === "multi") {
-      if (!locationZone.trim()) {
-        next.locationZone = "Опишите зону или перечислите места выполнения задания.";
+      if (!locationZone.trim() && locationAddresses.length === 0) {
+        next.locationZone = "Опишите зону выполнения или добавьте места из справочника.";
+      }
+      if (locationSearch.trim()) {
+        next.locationAddresses = "Выберите место из подсказок или очистите строку поиска.";
       }
     }
 
@@ -207,8 +218,8 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
     } else {
       const deadlineIso = buildKazanIso(deadlineDate, deadlineTime);
       const deadlineMs = Date.parse(deadlineIso);
-      if (!editingTask && deadlineMs <= Date.now()) {
-        next.deadline = "Срок выполнения и отправки отчёта для новой заявки должен быть в будущем (Казань, UTC+3).";
+      if (deadlineMs <= Date.now()) {
+        next.deadline = "Срок выполнения и отправки отчёта должен быть в будущем (Казань, UTC+3).";
       }
 
       if (scheduleMode === "fixed") {
@@ -228,6 +239,8 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
               const endMs = Date.parse(buildKazanIso(effEndDate, endTime));
               if (endMs <= startMs) {
                 next.schedule = "Время окончания проведения должно быть позже времени начала.";
+              } else if (deadlineMs < endMs && !next.deadline) {
+                next.deadline = "Срок отправки отчёта не может быть раньше окончания проведения задания.";
               }
             }
           }
@@ -293,6 +306,7 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
       address_raw: locationType === "address" ? addressRaw.trim() : null,
       address_normalized: locationType === "address" ? addressNormalized : null,
       location_zone: locationType === "multi" ? locationZone.trim() : null,
+      location_addresses: locationType === "multi" ? locationAddresses : undefined,
       schedule_mode: scheduleMode,
       event_start_at: scheduleMode === "fixed" ? buildKazanIso(startDate, startTime) : null,
       event_end_at: scheduleMode === "fixed" && endTime ? buildKazanIso(effEndDate, endTime) : null,
@@ -339,10 +353,9 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
       setSubmittedTask(saved);
       onSaved(saved);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 503) {
-        setErrors((prev) => ({ ...prev, address: "Справочник временно недоступен" }));
-      } else if (err instanceof ApiError && err.message.includes("Адрес не найден")) {
-        setErrors((prev) => ({ ...prev, address: "Адрес не найден" }));
+      if (err instanceof ApiError && (err.status === 503 || err.message.includes("Адрес не найден"))) {
+        const field = locationType === "multi" ? "locationAddresses" : "address";
+        setErrors((prev) => ({ ...prev, [field]: err.message }));
       } else {
         setServerError(err instanceof Error ? err.message : "Не удалось сохранить задание");
       }
@@ -404,7 +417,8 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
       {editingTask && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           <div>
-            <span className="font-bold">Доработка возвращённого задания #{editingTask.id}.</span>{" "}
+            <span className="font-bold">Редактирование задания #{editingTask.id}.</span>{" "}
+            <span>После сохранения заявка будет отправлена на повторную модерацию. </span>
             {editingTask.moderation_comment && (
               <span>Замечание модератора: «{editingTask.moderation_comment}»</span>
             )}
@@ -506,6 +520,7 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
                     const copy = { ...prev };
                     delete copy.address;
                     delete copy.locationZone;
+                    delete copy.locationAddresses;
                     return copy;
                   });
                 }}
@@ -523,7 +538,7 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
 
         {locationType === "address" && (
           <div>
-            <label className="mb-1 inline-flex items-center text-sm font-semibold text-slate-800">
+            <label htmlFor="task-address" className="mb-1 inline-flex items-center text-sm font-semibold text-slate-800">
               <span>Адрес проведения *</span>
               <FieldHelpTooltip
                 label="Адрес проведения"
@@ -531,6 +546,7 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
               />
             </label>
             <AddressAutocomplete
+              inputId="task-address"
               value={addressRaw}
               normalizedAddress={addressNormalized}
               verifiedSource={addressSource}
@@ -539,7 +555,6 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
                 setAddressRaw(next.raw);
                 setAddressNormalized(next.normalized);
                 setAddressSource(next.source);
-                setDirectoryUnavailable(next.directoryUnavailable);
                 setErrors((prev) => {
                   const copy = { ...prev };
                   delete copy.address;
@@ -553,10 +568,10 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
         {locationType === "multi" && (
           <div>
             <label className="mb-1 inline-flex items-center text-sm font-semibold text-slate-800">
-              <span>Где можно выполнить задание *</span>
+              <span>Где можно выполнить задание</span>
               <FieldHelpTooltip
                 label="Где можно выполнить задание"
-                text="Перечислите точки или опишите зону. Например, «На любой станции метро, где установлены турникеты нового поколения»."
+                text="Опишите зону или добавьте конкретные места из справочника. На карте появятся метки выбранных мест."
               />
             </label>
             <textarea
@@ -571,6 +586,49 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
             {errors.locationZone && (
               <p className="mt-1 text-xs font-medium text-red-600">{errors.locationZone}</p>
             )}
+            <div className="mt-3 space-y-2">
+              <label htmlFor="task-location-search" className="block text-sm font-semibold text-slate-800">
+                Места на карте
+              </label>
+              {locationAddresses.length < MAX_LOCATION_POINTS && (
+                <AddressAutocomplete
+                  inputId="task-location-search"
+                  value={locationSearch}
+                  normalizedAddress={null}
+                  verifiedSource={null}
+                  error={errors.locationAddresses}
+                  onChange={({ raw, normalized }) => {
+                    if (normalized) {
+                      setLocationAddresses((previous) =>
+                        previous.includes(normalized) ? previous : [...previous, normalized]
+                      );
+                    }
+                    setLocationSearch(normalized ? "" : raw);
+                    setErrors(({ locationAddresses: _locations, locationZone: _zone, ...rest }) => rest);
+                  }}
+                />
+              )}
+              {locationAddresses.length > 0 && (
+                <ul className="space-y-1">
+                  {locationAddresses.map((address) => (
+                    <li key={address} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-1.5 text-sm">
+                      <span>{address}</span>
+                      <button
+                        type="button"
+                        aria-label={`Удалить место: ${address}`}
+                        onClick={() => setLocationAddresses((previous) => previous.filter((item) => item !== address))}
+                        className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-red-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {locationAddresses.length >= MAX_LOCATION_POINTS && (
+                <p className="text-xs text-slate-600">{errors.locationAddresses || "Добавлено 10 мест — максимальное количество."}</p>
+              )}
+            </div>
           </div>
         )}
 
@@ -617,12 +675,14 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="date"
+                    aria-label="Дата начала проведения"
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
                     className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
                   />
                   <input
                     type="time"
+                    aria-label="Время начала проведения"
                     value={startTime}
                     onChange={(e) => setStartTime(e.target.value)}
                     className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
@@ -634,6 +694,8 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="date"
+                    aria-label="Дата окончания проведения"
+                    min={startDate || undefined}
                     value={endDate}
                     onChange={(e) => setEndDate(e.target.value)}
                     placeholder={startDate}
@@ -641,6 +703,7 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
                   />
                   <input
                     type="time"
+                    aria-label="Время окончания проведения"
                     value={endTime}
                     onChange={(e) => setEndTime(e.target.value)}
                     className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
@@ -664,6 +727,8 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
           <div className="grid max-w-sm grid-cols-2 gap-2">
             <input
               type="date"
+              aria-label="Дата окончания приёма отчётов"
+              min={getKazanDate()}
               value={deadlineDate}
               onChange={(e) => setDeadlineDate(e.target.value)}
               className={`rounded-xl border px-3 py-2 text-sm ${
@@ -672,6 +737,7 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
             />
             <input
               type="time"
+              aria-label="Время окончания приёма отчётов"
               value={deadlineTime}
               onChange={(e) => setDeadlineTime(e.target.value)}
               className={`rounded-xl border px-3 py-2 text-sm ${

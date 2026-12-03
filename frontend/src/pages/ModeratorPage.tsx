@@ -20,7 +20,9 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [taskComments, setTaskComments] = useState<Record<number, string>>({});
+  const [taskErrors, setTaskErrors] = useState<Record<number, string>>({});
   const [subComments, setSubComments] = useState<Record<number, string>>({});
+  const [subErrors, setSubErrors] = useState<Record<number, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -53,10 +55,17 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
 
   const handleModerateTask = async (task: Task, decision: "approved" | "rejected") => {
     setNotice(null);
+    const comment = (taskComments[task.id] ?? "").trim();
+    if (decision === "rejected" && !comment) {
+      setTaskErrors((prev) => ({ ...prev, [task.id]: "Укажите причину возврата заявки организатору." }));
+      return;
+    }
+    setTaskErrors((prev) => {
+      const copy = { ...prev };
+      delete copy[task.id];
+      return copy;
+    });
     try {
-      const comment =
-        taskComments[task.id] ??
-        (decision === "rejected" ? task.ai_precheck?.suggested_comment ?? "" : "");
       await api.moderateTask(task.id, decision, comment);
       setNotice(
         decision === "approved"
@@ -66,24 +75,41 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
       await load();
       onDataChange();
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Ошибка модерации");
+      setTaskErrors((prev) => ({
+        ...prev,
+        [task.id]: err instanceof Error ? err.message : "Ошибка модерации",
+      }));
     }
   };
 
   const handleResolveEscalation = async (subId: number, decision: "approved" | "needs_revision" | "rejected") => {
     setNotice(null);
+    const comment = (subComments[subId] ?? "").trim();
+    if (decision !== "approved" && !comment) {
+      setSubErrors((prev) => ({ ...prev, [subId]: "Укажите причину решения по спорному отчёту." }));
+      return;
+    }
+    setSubErrors((prev) => {
+      const copy = { ...prev };
+      delete copy[subId];
+      return copy;
+    });
     try {
-      const comment = subComments[subId] ?? "";
       const res = await api.reviewSubmission(subId, decision, comment);
       setNotice(
         decision === "approved"
           ? `Спорный отчёт #${subId} одобрен модератором. ${res.award_message}`
-          : `По спорному отчёту #${subId} вынесено решение: ${decision}.`
+          : decision === "needs_revision"
+          ? `Спорный отчёт #${subId} возвращён жителю на доработку.`
+          : `Спорный отчёт #${subId} отклонён модератором.`
       );
       await load();
       onDataChange();
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Ошибка обработки эскалации");
+      setSubErrors((prev) => ({
+        ...prev,
+        [subId]: err instanceof Error ? err.message : "Ошибка обработки эскалации",
+      }));
     }
   };
 
@@ -150,7 +176,7 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
           <div className="kzn-card p-4">
             <div className="text-xs font-medium text-slate-500">Спорные эскалации</div>
             <div className="mt-1 text-2xl font-bold text-amber-600">{stats.escalated_submissions}</div>
-            <div className="text-xs text-slate-500">направлены агентом человеку</div>
+            <div className="text-xs text-slate-500">переданы организаторами</div>
           </div>
 
           <div className="kzn-card p-4">
@@ -182,9 +208,7 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
                       <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
                         Новая заявка
                       </span>
-                      <span className="text-xs text-slate-500">
-                        {task.organizer_name} · до {task.deadline}
-                      </span>
+                      <span className="text-xs text-slate-500">{task.organizer_name}</span>
                     </div>
                     <h3 className="mt-1.5 text-base font-bold text-slate-900">{task.title}</h3>
                   </div>
@@ -239,15 +263,27 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
                   />
                 )}
 
-                <input
-                  type="text"
-                  value={taskComments[task.id] ?? ""}
-                  onChange={(e) => setTaskComments((prev) => ({ ...prev, [task.id]: e.target.value }))}
-                  placeholder={
-                    task.ai_precheck?.suggested_comment || "Комментарий организатору (обязателен при возврате)"
-                  }
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
+                <div className="space-y-1">
+                  <input
+                    type="text"
+                    value={taskComments[task.id] ?? ""}
+                    onChange={(e) => {
+                      setTaskComments((prev) => ({ ...prev, [task.id]: e.target.value }));
+                      setTaskErrors((prev) => {
+                        const copy = { ...prev };
+                        delete copy[task.id];
+                        return copy;
+                      });
+                    }}
+                    placeholder="Комментарий организатору (обязателен при возврате)"
+                    className={`w-full rounded-xl border px-3 py-2 text-xs focus:outline-none ${
+                      taskErrors[task.id] ? "border-red-400" : "border-slate-300 focus:border-[var(--kzn-blue)]"
+                    }`}
+                  />
+                  {taskErrors[task.id] && (
+                    <p className="text-xs font-medium text-red-600">{taskErrors[task.id]}</p>
+                  )}
+                </div>
 
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -277,15 +313,16 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
       <section className="kzn-card p-5">
         <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
           <ShieldAlert className="h-5 w-5 text-red-600" />
-          Спорные и подозрительные отчёты — эскалации агента ({escalatedSubs.length})
+          Спорные отчёты, переданные организаторами ({escalatedSubs.length})
         </h2>
         <p className="mt-0.5 text-xs text-slate-500">
-          Сюда попадают только неоднозначные кейсы, дубли фотографий (SHA-256) или повторы текста.
+          Обычные отчёты жителей проверяют организаторы заданий (и автоматика). Сюда попадают только спорные случаи,
+          явно переданные организатором модератору.
         </p>
 
         {escalatedSubs.length === 0 ? (
           <div className="mt-4 rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">
-            Спорных случаев сейчас нет. Для демонстрации загрузите повторно то же фото в задании «Субботник».
+            Спорных обращений от организаторов сейчас нет.
           </div>
         ) : (
           <div className="mt-4 space-y-4">
@@ -314,8 +351,14 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
                   />
                 )}
 
+                {sub.reviewer_comment && (
+                  <div className="rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-xs text-purple-900">
+                    {sub.reviewer_comment}
+                  </div>
+                )}
+
                 <AgentTraceBox
-                  title="Причина эскалации агентом"
+                  title="Анализ ИИ-агента"
                   summary={sub.ai_summary}
                   verdict={sub.ai_verdict}
                   confidence={sub.ai_confidence}
@@ -323,13 +366,27 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
                   defaultOpen
                 />
 
-                <input
-                  type="text"
-                  value={subComments[sub.id] ?? ""}
-                  onChange={(e) => setSubComments((prev) => ({ ...prev, [sub.id]: e.target.value }))}
-                  placeholder="Причина решения модератора"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
-                />
+                <div className="space-y-1">
+                  <input
+                    type="text"
+                    value={subComments[sub.id] ?? ""}
+                    onChange={(e) => {
+                      setSubComments((prev) => ({ ...prev, [sub.id]: e.target.value }));
+                      setSubErrors((prev) => {
+                        const copy = { ...prev };
+                        delete copy[sub.id];
+                        return copy;
+                      });
+                    }}
+                    placeholder="Причина решения модератора (обязательна при отклонении или доработке)"
+                    className={`w-full rounded-xl border bg-white px-3 py-2 text-xs focus:outline-none ${
+                      subErrors[sub.id] ? "border-red-400" : "border-slate-300 focus:border-[var(--kzn-blue)]"
+                    }`}
+                  />
+                  {subErrors[sub.id] && (
+                    <p className="text-xs font-medium text-red-600">{subErrors[sub.id]}</p>
+                  )}
+                </div>
 
                 <div className="flex flex-wrap gap-2">
                   <button

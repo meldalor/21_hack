@@ -137,11 +137,13 @@ export function CatalogView({ tasks, filter, onFilterChange, onOpenTask, partici
                     </div>
                   </div>
 
-                  {/* Format / short address */}
-                  <div className="mt-2.5 flex items-start gap-1.5 text-xs text-[var(--kzn-muted)]">
-                    <LocIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--kzn-blue)]" />
-                    <span className="break-words text-[var(--kzn-navy)]">{formatShortLocation(task)}</span>
-                  </div>
+                  {/* Short address or zone (hidden for online so «Онлайн» isn't duplicated below badge) */}
+                  {task.location_type !== "online" && (
+                    <div className="mt-2.5 flex items-start gap-1.5 text-xs text-[var(--kzn-muted)]">
+                      <LocIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--kzn-blue)]" />
+                      <span className="break-words text-[var(--kzn-navy)]">{formatShortLocation(task)}</span>
+                    </div>
+                  )}
 
                   {/* Deadline & optional duration */}
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs text-[var(--kzn-muted)]">
