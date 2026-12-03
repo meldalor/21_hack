@@ -11,9 +11,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
 
 
-def test_resubmitting_same_photo_after_needs_revision_is_not_duplicate():
+def test_resubmitting_same_photo_after_needs_revision_is_not_duplicate(manual_park_task):
     with TestClient(app) as client:
         client.post("/api/demo/reset")
+        manual_park_task()
         photo_bytes = b"\x89PNG\r\n\x1a\nsame-photo-for-revision-test"
 
         # 1. Resident submits report with photo -> routed to organizer
@@ -152,7 +153,7 @@ def test_organizer_edit_resends_to_moderation_and_complete_closes_task():
         assert p4["archive"][0]["effective_status"] == "expired"
 
 
-def test_resident_catalog_hides_completed_one_time_and_active_tasks():
+def test_resident_catalog_hides_completed_one_time_and_active_tasks(park_poll_answers):
     with TestClient(app) as client:
         client.post("/api/demo/reset")
 
@@ -166,7 +167,7 @@ def test_resident_catalog_hides_completed_one_time_and_active_tasks():
             "/api/tasks/2/submit",
             data={
                 "resident_id": "1",
-                "poll_answers": '{"q1":"Парк Урам","q2":"Велодорожки и парковки","q3":"5 — отлично"}',
+                "poll_answers": park_poll_answers(client),
             },
         )
 
@@ -182,9 +183,10 @@ def test_resident_catalog_hides_completed_one_time_and_active_tasks():
         assert 2 in cat4
 
 
-def test_pre_submission_validation_blocks_invalid_tasks_and_reports():
+def test_pre_submission_validation_blocks_invalid_tasks_and_reports(manual_park_task):
     with TestClient(app) as client:
         client.post("/api/demo/reset")
+        manual_park_task()
 
         base_task = {
             "organizer_id": 2,

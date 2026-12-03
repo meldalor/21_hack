@@ -1,6 +1,7 @@
 import json
 from sqlalchemy.orm import Session
 
+from app.addresses import KAZAN_DEMO_ADDRESSES
 from app.models import (
     PlatformSetting,
     PointTransaction,
@@ -11,10 +12,55 @@ from app.models import (
     User,
     UserReward,
 )
-from app.seed_organizers import seed_organizer_examples
+from app.seed_organizers import (
+    at,
+    build_precheck,
+    codes_json,
+    make_task,
+    seed_organizer_examples,
+)
+
+
+PARK_GORKY = {"lat": 55.7976, "lng": 49.1511, "label": "Парк имени Горького (ул. Николая Ершова, 5)"}
+FAMILY_CENTER = {"lat": 55.8128, "lng": 49.1086, "label": "Центр семьи «Казан» (ул. Сибгата Хакима, 4)"}
 
 
 _SHOPPER_DESCRIPTION = "Многоразовая сумка с городской символикой."
+
+_OLD_RIVERFRONT_POINTS = {
+    "г. Казань, ул. Федосеевская, д. 1 (Кремлёвская набережная)": (55.8015, 49.1088),
+    "г. Казань, Кремлёвская набережная, д. 33 (Парк «Урам»)": (55.8037, 49.1407),
+}
+
+
+def _update_saved_riverfront_points(db: Session) -> None:
+    corrections = {
+        label: (_OLD_RIVERFRONT_POINTS[place["normalized_address"]], place["lat"], place["lng"])
+        for place in KAZAN_DEMO_ADDRESSES
+        if place["normalized_address"] in _OLD_RIVERFRONT_POINTS
+        for label in (place["normalized_address"], place["label"])
+    }
+
+    tasks = db.query(Task).filter(
+        Task.coordinates_json.contains("49.1088") | Task.coordinates_json.contains("49.1407")
+    )
+    for task in tasks:
+        try:
+            points = json.loads(task.coordinates_json)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(points, list):
+            continue
+        changed = False
+        for point in points:
+            if not isinstance(point, dict) or not isinstance(point.get("label"), str):
+                continue
+            correction = corrections.get(point["label"])
+            if correction and (point.get("lat"), point.get("lng")) == correction[0]:
+                _, point["lat"], point["lng"] = correction
+                changed = True
+        if changed:
+            task.coordinates_json = json.dumps(points, ensure_ascii=False)
 
 
 def _seed_shop_rewards(db: Session) -> None:
@@ -78,6 +124,7 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
     if db.query(User).count() > 0:
         seed_organizer_examples(db)
         _seed_shop_rewards(db)
+        _update_saved_riverfront_points(db)
         db.commit()
         return
 
@@ -111,97 +158,95 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
     )
     db.add_all([resident, organizer, moderator, resident_second])
 
-    poll_questions = [
-        {
-            "id": "q1",
-            "question": "Какой участок набережной Казанки вы посещаете чаще всего?",
-            "options": ["Кремлёвская набережная", "Парк Урам", "У Центра семьи «Казан»", "Набережная у озера Кабан"],
-        },
-        {
-            "id": "q2",
-            "question": "Чего больше всего не хватает для комфортных прогулок?",
-            "options": ["Освещение и навигация", "Точки с питьевой водой и скамейки", "Велодорожки и парковки", "Детские и спортивные зоны"],
-        },
-        {
-            "id": "q3",
-            "question": "Оцените текущее состояние благоустройства от 1 до 5",
-            "options": ["5 — отлично", "4 — хорошо", "3 — удовлетворительно", "2 — требует доработки"],
-        },
-    ]
-
-    offline_codes = [
-        {"code": "KZN-RUN-101", "used_by": None},
-        {"code": "KZN-RUN-102", "used_by": None},
-        {"code": "KZN-RUN-103", "used_by": None},
-    ]
-
-    subbotnik_criteria = [
-        "Участие в уборке территории парка не менее 1 часа",
-        "В отчёте указан участок парка и описан результат уборки (от 20 символов)",
-        "Отчёт возвращается при формальной отписке или повторной отправке чужого фото",
-    ]
-    task_subbotnik = Task(
+    # 1. Кормушки для птиц в парке Горького (очное, подтверждение кодом)
+    feeders = make_task(
+        organizer,
+        9,
+        [
+            "Очное участие в акции на площадке парка",
+            "Введён личный код, который выдаёт координатор после акции",
+            "Повторно использованный код отклоняется автоматически",
+        ],
         id=1,
-        organizer_id=2,
-        title="Субботник в парке имени Горького",
-        description="Совместная уборка центральной аллеи и зелёной зоны парка имени Горького для подготовки территории к зимнему сезону.",
+        title="Развесим кормушки для птиц в парке имени Горького",
+        description="Вместе с сотрудниками дирекции развесим кормушки вдоль центральной аллеи и расскажем, чем можно и нельзя подкармливать зимующих птиц.",
         category="subbotnik",
         location_type="address",
         address_raw="Парк имени Горького (ул. Николая Ершова, 5)",
         address_normalized="г. Казань, ул. Николая Ершова, д. 5 (ЦПКиО им. Горького)",
         address_verified_source="demo_directory",
         location_zone=None,
-        coordinates_json=json.dumps(
-            [{"lat": 55.7976, "lng": 49.1511, "label": "Парк имени Горького (ул. Николая Ершова, 5)"}],
-            ensure_ascii=False,
-        ),
+        coordinates_json=json.dumps([PARK_GORKY], ensure_ascii=False),
         schedule_mode="fixed",
-        event_start_at="2026-12-20T10:00+03:00",
-        event_end_at="2026-12-20T11:30+03:00",
-        report_deadline_at="2026-12-20T20:00+03:00",
-        deadline="2026-12-20",
-        duration_minutes=60,
-        max_participants=80,
-        steps_instructions="1. Подойдите к главному входу парка в 10:00 и получите инвентарь.\n2. Примите участие в уборке закреплённого участка аллеи.\n3. После завершения отправьте короткий отчёт (при желании прикрепите фото участка).",
-        training_material="Памятка волонтёра благоустройства: разделяйте ветки и бытовой мусор в разные мешки.",
-        conditions="; ".join(subbotnik_criteria),
-        criteria_json=json.dumps(subbotnik_criteria, ensure_ascii=False),
+        event_start_at=at(9, "11:00"),
+        event_end_at=at(9, "12:30"),
+        duration_minutes=90,
+        max_participants=40,
+        steps_instructions="1. Подойдите к главному входу в парк к 11:00, вас встретит координатор.\n2. Получите кормушки и корм, вместе с группой развесьте их на закреплённом участке аллеи.\n3. В конце акции получите личный код и введите его в карточке задания.",
+        training_material="Птицам подходят семена подсолнечника, пшено и несолёное сало. Хлеб, соль и жареные семечки им вредны.",
         points=25,
         is_one_time=True,
         requires_photo=False,
-        photo_requirement_note="На снимке должен быть виден убранный участок аллеи или собранные мешки.",
-        verification_mode="manual",
-        participant_note="Перчатки и мешки выдаются на месте. Надевайте тёплую удобную обувь, вход со стороны ул. Ершова.",
+        verification_mode="code",
+        offline_codes_json=codes_json("PARK-BIRD", 5),
+        participant_note="Кормушки и корм выдаём на месте. Одевайтесь по погоде и берите тёплые перчатки.",
         status="approved",
-        moderation_comment="Согласовано: критерии понятные, баллы соответствуют тарифу.",
-        ai_precheck_json=json.dumps(
-            {
-                "verdict": "approve",
-                "confidence": 0.94,
-                "risk_level": "low",
-                "summary": "Заявка полная, адрес подтверждён, дублей не найдено, критерии проверки измеримы.",
-                "issues": [],
-                "suggested_comment": "Можно согласовать без доработок.",
-                "source": "seed",
-                "trace": [
-                    {"step": 1, "tool": "check_required_fields", "status": "ok", "detail": "Все обязательные поля заполнены, 25 баллов в допустимом диапазоне."},
-                    {"step": 2, "tool": "check_duplicate_tasks", "status": "ok", "detail": "Дубликатов среди активных заданий не обнаружено."},
-                    {"step": 3, "tool": "policy_and_clarity_audit", "status": "ok", "detail": "Критерии подтверждения понятны, рекламы и ПДн нет."},
-                ],
-            },
-            ensure_ascii=False,
+        moderation_comment="Согласовано: понятное место и время, подтверждение по одноразовым кодам.",
+        ai_precheck_json=build_precheck(
+            "Адрес подтверждён, заданы 5 одноразовых кодов, дублей не найдено.",
+            (
+                "Все обязательные поля заполнены, 25 баллов в допустимом диапазоне.",
+                "Дубликатов среди активных заданий не обнаружено.",
+                "Критерии измеримы, рекламы и персональных данных нет.",
+            ),
+            confidence=0.94,
         ),
     )
 
+    # 2. Опрос про зимние прогулки в парках (автоподтверждение)
+    poll_questions = [
+        {
+            "id": "q1",
+            "question": "В каком парке или сквере вы чаще всего гуляете зимой?",
+            "options": [
+                "Парк имени Горького",
+                "Кремлёвская набережная",
+                "Парк «Урам»",
+                "Сквер рядом с домом",
+            ],
+        },
+        {
+            "id": "q2",
+            "question": "Чего вам больше всего не хватает на зимних прогулках?",
+            "options": [
+                "Расчищенных дорожек",
+                "Освещения в вечернее время",
+                "Мест, где можно согреться",
+                "Катка и проката инвентаря",
+            ],
+        },
+        {
+            "id": "q3",
+            "question": "Как часто вы выходите в парк в холодное время года?",
+            "options": [
+                "Почти каждый день",
+                "Несколько раз в неделю",
+                "Раз в неделю или реже",
+                "Практически не выхожу",
+            ],
+        },
+    ]
     poll_criteria = [
-        "Заполнены ответы на все 3 обязательных вопроса встроенного мини-опроса",
+        "Заполнены ответы на все 3 обязательных вопроса мини-опроса",
         "Простой переход на страницу без отправки ответов не засчитывается",
     ]
-    task_poll = Task(
+    poll = make_task(
+        organizer,
+        14,
+        poll_criteria,
         id=2,
-        organizer_id=2,
-        title="Опрос: благоустройство набережной Казанки",
-        description="Сбор предложений жителей Казани по приоритетам развития общественных пространств у воды на 2027 год.",
+        title="Опрос: что нужно паркам и скверам зимой",
+        description="Дирекция парков и скверов собирает мнения горожан, чтобы спланировать зимнее содержание территорий и новые зоны отдыха.",
         category="poll",
         location_type="online",
         address_raw=None,
@@ -212,14 +257,10 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         schedule_mode="flexible",
         event_start_at=None,
         event_end_at=None,
-        report_deadline_at="2026-12-25T23:59+03:00",
-        deadline="2026-12-25",
-        duration_minutes=5,
+        duration_minutes=3,
         max_participants=None,
-        steps_instructions="1. Откройте форму встроенного мини-опроса.\n2. Выберите варианты ответа по каждому из 3 вопросов.\n3. Нажмите «Отправить на проверку» — баллы начислятся автоматически.",
+        steps_instructions="1. Откройте форму мини-опроса.\n2. Выберите вариант ответа в каждом из 3 вопросов.\n3. Нажмите «Отправить на проверку»: баллы начислятся автоматически.",
         training_material=None,
-        conditions="; ".join(poll_criteria),
-        criteria_json=json.dumps(poll_criteria, ensure_ascii=False),
         points=5,
         is_one_time=True,
         requires_photo=False,
@@ -228,198 +269,111 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         participant_note=None,
         status="approved",
         moderation_comment="Согласовано: автоматическое подтверждение мини-опроса.",
-        ai_precheck_json=json.dumps(
-            {
-                "verdict": "approve",
-                "confidence": 0.98,
-                "risk_level": "low",
-                "summary": "Онлайн мини-опрос (3 вопроса), автоподтверждение без нагрузки на модератора.",
-                "issues": [],
-                "suggested_comment": "Рекомендовано к публикации.",
-                "source": "seed",
-                "trace": [
-                    {"step": 1, "tool": "check_required_fields", "status": "ok", "detail": "Заданы 3 вопроса опроса, 5 баллов."},
-                    {"step": 2, "tool": "check_duplicate_tasks", "status": "ok", "detail": "Дублей не найдено."},
-                    {"step": 3, "tool": "policy_and_clarity_audit", "status": "ok", "detail": "Цифровое подтверждение работает автоматически."},
-                ],
-            },
-            ensure_ascii=False,
+        ai_precheck_json=build_precheck(
+            "Онлайн мини-опрос из 3 вопросов, автоподтверждение без нагрузки на модератора.",
+            (
+                "Заданы 3 вопроса опроса, 5 баллов.",
+                "Дублей не найдено.",
+                "Цифровое подтверждение работает автоматически.",
+            ),
+            confidence=0.98,
+            comment="Рекомендовано к публикации.",
         ),
     )
 
-    volunteering_criteria = [
-        "Очное участие на пункте навигации или питания забега",
-        "Ввод персонального одноразового кода от координатора площадки",
-        "Повторное использование уже погашенного кода отклоняется автоматически",
-    ]
-    task_pending = Task(
+    # 3. Зимний семейный фестиваль (на модерации)
+    festival = make_task(
+        organizer,
+        13,
+        [
+            "Очное участие в смене на площадке фестиваля",
+            "Введён личный код, который выдаёт координатор после смены",
+            "Повторно использованный код отклоняется автоматически",
+        ],
         id=3,
-        organizer_id=2,
-        title="Волонтёрство на городском забеге у Центра семьи «Казан»",
-        description="Помощь в навигации участников и работе точек с горячим чаем на зимнем городском забеге.",
+        title="Помогите принять гостей зимнего семейного фестиваля",
+        description="У Центра семьи «Казан» пройдёт открытый зимний фестиваль с мастер-классами и горячим чаем. Волонтёры направляют гостей по площадкам и помогают на чайной точке.",
         category="volunteering",
         location_type="address",
         address_raw="Центр семьи «Казан» (ул. Сибгата Хакима, 4)",
         address_normalized="г. Казань, ул. Сибгата Хакима, д. 4 (Центр семьи «Казан»)",
         address_verified_source="demo_directory",
         location_zone=None,
-        coordinates_json=json.dumps(
-            [{"lat": 55.8128, "lng": 49.1086, "label": "Центр семьи «Казан» (ул. Сибгата Хакима, 4)"}],
-            ensure_ascii=False,
-        ),
+        coordinates_json=json.dumps([FAMILY_CENTER], ensure_ascii=False),
         schedule_mode="fixed",
-        event_start_at="2026-12-28T09:00+03:00",
-        event_end_at="2026-12-28T13:00+03:00",
-        report_deadline_at="2026-12-28T21:00+03:00",
-        deadline="2026-12-28",
+        event_start_at=at(13, "11:00"),
+        event_end_at=at(13, "14:00"),
         duration_minutes=180,
-        max_participants=40,
-        steps_instructions="1. Подойдите к штабу волонтёров у главного входа в 09:00.\n2. Пройдите короткий инструктаж и отработайте смену на точке.\n3. Получите одноразовый код у координатора и введите его в карточке задания.",
-        training_material="Инструктаж волонтёров проводится на месте за 15 минут до старта.",
-        conditions="; ".join(volunteering_criteria),
-        criteria_json=json.dumps(volunteering_criteria, ensure_ascii=False),
+        max_participants=20,
+        steps_instructions="1. Подойдите к штабу волонтёров у главного входа в 10:45.\n2. Пройдите короткий инструктаж и отработайте смену на закреплённой точке.\n3. Получите личный код у координатора и введите его в карточке задания.",
+        training_material="Инструктаж проводится на месте за 15 минут до начала. Опыт работы волонтёром не нужен.",
         points=30,
         is_one_time=True,
         requires_photo=False,
         verification_mode="code",
-        offline_codes_json=json.dumps(offline_codes, ensure_ascii=False),
-        participant_note="На площадке организован пункт обогрева и горячий чай для волонтёров.",
+        offline_codes_json=codes_json("PARK-FEST", 3),
+        participant_note="Для волонтёров организованы горячий чай и тёплая комната отдыха.",
         status="pending_moderation",
         moderation_comment=None,
-        ai_precheck_json=json.dumps(
-            {
-                "verdict": "approve",
-                "confidence": 0.92,
-                "risk_level": "low",
-                "summary": "Новая заявка прошла автопроверку: адрес подтверждён, заданы 3 одноразовых кода, дублей нет.",
-                "issues": [],
-                "suggested_comment": "Рекомендуется согласовать: подтверждение по одноразовым кодам исключает ручную проверку отчётов.",
-                "source": "agent_precheck",
-                "trace": [
-                    {"step": 1, "tool": "check_required_fields", "status": "ok", "detail": "Все обязательные поля и 3 одноразовых кода (KZN-RUN-101..103) заданы."},
-                    {"step": 2, "tool": "check_duplicate_tasks", "status": "ok", "detail": "Совпадений с существующими заданиями не обнаружено."},
-                    {"step": 3, "tool": "policy_and_clarity_audit", "status": "ok", "detail": "Низкий риск ручной нагрузки, критерии подтверждения однозначны."},
-                ],
-            },
-            ensure_ascii=False,
+        ai_precheck_json=build_precheck(
+            "Новая заявка прошла автопроверку: адрес подтверждён, заданы 3 одноразовых кода, дублей нет.",
+            (
+                "Все обязательные поля и 3 одноразовых кода (PARK-FEST-101..103) заданы.",
+                "Совпадений с существующими заданиями не обнаружено.",
+                "Критерии подтверждения однозначны, нагрузка на модератора низкая.",
+            ),
+            confidence=0.92,
+            comment="Рекомендуется согласовать: подтверждение по одноразовым кодам исключает ручную проверку отчётов.",
+            source="agent_precheck",
         ),
     )
 
-    ai_criteria = [
-        "Указана конкретная локация или ориентир в Казани",
-        "Описано состояние фонарей и скамеек на участке (от 25 символов)",
-        "Формальные отписки и дубли возвращаются автоматически",
-    ]
-    task_ai_park = Task(
+    # 4. Состояние дорожек после снегопада (ИИ-проверка отчёта)
+    snow = make_task(
+        organizer,
+        20,
+        [
+            "Указано конкретное место или ориентир в Казани",
+            "Описано состояние дорожек: расчищены полностью, частично или нет, есть ли наледь (от 25 символов)",
+            "Формальные отписки и дубли возвращаются автоматически",
+        ],
         id=4,
-        organizer_id=2,
-        title="Проверка освещения и состояния скамеек во дворе",
-        description="Городской мониторинг состояния уличного освещения и малых архитектурных форм в жилых кварталах Казани.",
+        title="Расскажите, расчищены ли дорожки в вашем сквере после снегопада",
+        description="Дирекция собирает данные о том, где дорожки и входы в скверы расчищены плохо, и передаёт их подрядчикам по уборке.",
         category="monitoring",
         location_type="multi",
         address_raw=None,
         address_normalized=None,
         address_verified_source=None,
-        location_zone="Любая детская площадка, сквер или пешеходная дорожка в пределах Казани",
+        location_zone="Любой сквер, парк или пешеходная дорожка в пределах Казани",
         coordinates_json="[]",
         schedule_mode="flexible",
         event_start_at=None,
         event_end_at=None,
-        report_deadline_at="2026-12-30T22:00+03:00",
-        deadline="2026-12-30",
         duration_minutes=15,
         max_participants=None,
-        steps_instructions="1. Осмотрите фонари и скамейки в своём дворе или ближайшем сквере в вечернее время.\n2. Зафиксируйте адрес/ориентир и наличие неисправностей.\n3. Отправьте подробный текстовый отчёт для проверки ИИ-агентом.",
+        steps_instructions="1. В течение двух суток после снегопада пройдите по знакомому скверу или дорожке.\n2. Отметьте, расчищены ли проходы, есть ли наледь, свободны ли пандусы и спуски.\n3. Отправьте текстовый отчёт: место, что вы увидели и что именно мешает.",
         training_material=None,
-        conditions="; ".join(ai_criteria),
-        criteria_json=json.dumps(ai_criteria, ensure_ascii=False),
         points=15,
         is_one_time=True,
         requires_photo=False,
         verification_mode="ai_assist",
-        participant_note="Не подходите близко к повреждённым проводам — просто укажите ориентир в отчёте.",
+        participant_note="Не подходите к технике, которая чистит снег. Достаточно описать место в отчёте.",
         status="approved",
         moderation_comment="Согласовано с ИИ-автопроверкой отчётов.",
-        ai_precheck_json=json.dumps(
-            {
-                "verdict": "approve",
-                "confidence": 0.95,
-                "risk_level": "low",
-                "summary": "Чёткие критерии для ИИ-верификации отчёта.",
-                "issues": [],
-                "suggested_comment": "Одобрено для публикации.",
-                "source": "seed",
-                "trace": [
-                    {"step": 1, "tool": "check_required_fields", "status": "ok", "detail": "Поля заполнены, 15 баллов."},
-                    {"step": 2, "tool": "check_duplicate_tasks", "status": "ok", "detail": "Дублей не найдено."},
-                    {"step": 3, "tool": "policy_and_clarity_audit", "status": "ok", "detail": "Критерии измеримы и подходят под ИИ-предпроверку."},
-                ],
-            },
-            ensure_ascii=False,
+        ai_precheck_json=build_precheck(
+            "Чёткие критерии для ИИ-верификации отчёта.",
+            (
+                "Поля заполнены, 15 баллов.",
+                "Дублей не найдено.",
+                "Критерии измеримы и подходят под ИИ-предпроверку.",
+            ),
+            confidence=0.95,
+            comment="Одобрено для публикации.",
         ),
     )
 
-    metro_criteria = [
-        "Указана станция метро Казани («Кремлёвская» или «Площадь Тукая»)",
-        "Описана работа нового турникета при оплате картой",
-        "Отчёт возвращается при формальной отписке без деталей",
-    ]
-    task_metro = Task(
-        id=5,
-        organizer_id=2,
-        title="Протестируйте новые турникеты в метро Казани",
-        description="Оценка скорости срабатывания и удобства прохода через обновлённые турникеты на центральных станциях Казанского метрополитена.",
-        category="monitoring",
-        location_type="multi",
-        address_raw=None,
-        address_normalized=None,
-        address_verified_source=None,
-        location_zone="Станции метро «Кремлёвская» и «Площадь Тукая» (турникеты нового поколения)",
-        coordinates_json=json.dumps(
-            [
-                {"lat": 55.7959, "lng": 49.1066, "label": "Станция метро «Кремлёвская»"},
-                {"lat": 55.7870, "lng": 49.1221, "label": "Станция метро «Площадь Тукая»"},
-            ],
-            ensure_ascii=False,
-        ),
-        schedule_mode="flexible",
-        event_start_at=None,
-        event_end_at=None,
-        report_deadline_at="2026-12-29T21:00+03:00",
-        deadline="2026-12-29",
-        duration_minutes=15,
-        max_participants=150,
-        steps_instructions="1. Подойдите к новым турникетам на станции «Кремлёвская» или «Площадь Тукая».\n2. Оплатите проезд банковской или транспортной картой.\n3. Опишите в отчёте скорость срабатывания и удобство индикации.",
-        training_material="Новые турникеты отмечены зелёной подсветкой считывателя. Прикладывайте карту на 1 секунду.",
-        conditions="; ".join(metro_criteria),
-        criteria_json=json.dumps(metro_criteria, ensure_ascii=False),
-        points=20,
-        is_one_time=True,
-        requires_photo=False,
-        verification_mode="manual",
-        participant_note="Рекомендуем проходить вне утреннего и вечернего часа пик.",
-        status="approved",
-        moderation_comment="Согласовано: указаны точки станций метро и понятные критерии.",
-        ai_precheck_json=json.dumps(
-            {
-                "verdict": "approve",
-                "confidence": 0.96,
-                "risk_level": "low",
-                "summary": "Понятные критерии, указаны координаты станций, дублей нет.",
-                "issues": [],
-                "suggested_comment": "Можно публиковать.",
-                "source": "seed",
-                "trace": [
-                    {"step": 1, "tool": "check_required_fields", "status": "ok", "detail": "Заданы 2 точки метро, 20 баллов."},
-                    {"step": 2, "tool": "check_duplicate_tasks", "status": "ok", "detail": "Дублей не найдено."},
-                    {"step": 3, "tool": "policy_and_clarity_audit", "status": "ok", "detail": "Критерии измеримы и понятны."},
-                ],
-            },
-            ensure_ascii=False,
-        ),
-    )
-
-    db.add_all([task_subbotnik, task_poll, task_pending, task_ai_park, task_metro])
+    db.add_all([feeders, poll, festival, snow])
 
     rewards = [
         Reward(

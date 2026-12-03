@@ -12,10 +12,12 @@ const ROLE_META: { role: Role; label: string; subtitle: string; icon: typeof Sma
   { role: "organizer", label: "Организатор", subtitle: "Задания и отчёты", icon: Briefcase },
   { role: "moderator", label: "Модератор", subtitle: "Очередь и ИИ-контроль", icon: ShieldCheck },
 ];
+const RESIDENT_STORAGE_KEY = "selectedResidentId";
 
 export default function App() {
   const [route] = useState(() => readRoute(window.location));
   const { role } = route;
+  const [residentId, setResidentId] = useState(() => Number(sessionStorage.getItem(RESIDENT_STORAGE_KEY)));
   const [organizersOpen, setOrganizersOpen] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
   const [stats, setStats] = useState<ModerationStats | null>(null);
@@ -67,6 +69,7 @@ export default function App() {
     const refreshRestoredPage = (event: PageTransitionEvent) => {
       if (event.persisted) {
         setOrganizersOpen(false);
+        setResidentId(Number(sessionStorage.getItem(RESIDENT_STORAGE_KEY)));
         triggerRefresh();
       }
     };
@@ -85,8 +88,10 @@ export default function App() {
   };
 
   const organizers = users.filter((user) => user.role === "organizer");
+  const residents = users.filter((user) => user.role === "resident");
   const organizer = route.role === "organizer" ? organizers.find((user) => user.id === route.organizerId) : undefined;
-  const currentUser = role === "organizer" ? organizer : users.find((user) => user.role === role);
+  const resident = residents.find((user) => user.id === residentId) ?? residents[0];
+  const currentUser = role === "organizer" ? organizer : role === "resident" ? resident : users.find((user) => user.role === role);
   const accountName = role === "moderator" ? "Модератор" : currentUser?.name;
 
   return (
@@ -194,7 +199,25 @@ export default function App() {
               <RotateCcw aria-hidden="true" className={`h-3.5 w-3.5 ${resetting ? "animate-spin" : ""}`} />
             </button>
             <div className="min-w-0 text-right">
-              <div className="text-xs font-semibold sm:text-sm">{accountName || "Демо-прототип"}</div>
+              {role === "resident" && residents.length > 1 ? (
+                <select
+                  aria-label="Выбрать жителя"
+                  value={resident?.id ?? ""}
+                  onChange={(event) => {
+                    sessionStorage.setItem(RESIDENT_STORAGE_KEY, event.target.value);
+                    setResidentId(Number(event.target.value));
+                  }}
+                  className="w-full max-w-48 cursor-pointer rounded-lg border border-white/20 bg-white/10 px-1.5 py-1 text-xs font-medium text-white sm:px-2 sm:text-sm"
+                >
+                  {residents.map((item) => (
+                    <option key={item.id} value={item.id} className="text-slate-900">
+                      {item.name} · {item.points_balance} б.
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="text-xs font-semibold sm:text-sm">{accountName || "Демо-прототип"}</div>
+              )}
               {role === "resident" && currentUser?.department && (
                 <div className="hidden truncate text-xs text-slate-300 lg:block" title={currentUser.department}>
                   {currentUser.department}
@@ -206,7 +229,9 @@ export default function App() {
       </header>
 
       <main className={role === "resident" ? "mx-auto max-w-[90rem] px-4 py-4 sm:px-8 lg:px-12" : "mx-auto max-w-6xl px-4 py-6"}>
-        {route.role === "resident" && <ResidentPage route={route} refreshTick={refreshTick} onDataChange={triggerRefresh} />}
+        {route.role === "resident" && resident && (
+          <ResidentPage key={resident.id} route={route} residentId={resident.id} refreshTick={refreshTick} onDataChange={triggerRefresh} />
+        )}
         {route.role === "organizer" && organizer && (
           <OrganizerPage route={route} organizer={organizer} refreshTick={refreshTick} onDataChange={triggerRefresh} />
         )}

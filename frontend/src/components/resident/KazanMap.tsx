@@ -169,7 +169,7 @@ export function KazanMap({
           } else {
             map.fitBounds(
               { southWest: [west, south], northEast: [east, north] },
-              { padding: { top: 48, bottom: 32, left: 32, right: 32 }, maxZoom: 15 },
+              { padding: { top: 48, bottom: 32, left: 32, right: 72 }, maxZoom: 15 },
             );
           }
         } else {

@@ -14,11 +14,12 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
 
 
-def test_full_hackathon_case2_flow():
+def test_full_hackathon_case2_flow(manual_park_task, park_poll_answers):
     with TestClient(app) as client:
         # Always start from clean demo seed
         r = client.post("/api/demo/reset")
         assert r.status_code == 200
+        manual_park_task()
 
         # 1. Resident sees only approved tasks (id 1, 2, 4); pending task 3 is hidden
         res_tasks = client.get("/api/tasks", params={"role": "resident"}).json()
@@ -181,7 +182,7 @@ def test_full_hackathon_case2_flow():
         # 4. Embedded mini-poll (+5): incomplete blocked (422); complete auto-approves; repeat blocked (400)
         bad_poll = client.post(
             "/api/tasks/2/submit",
-            data={"resident_id": "1", "poll_answers": json.dumps({"q1": "Парк Урам"})},
+            data={"resident_id": "1", "poll_answers": json.dumps({"q1": "Парк имени Горького"})},
         )
         assert bad_poll.status_code == 422
 
@@ -189,13 +190,7 @@ def test_full_hackathon_case2_flow():
             "/api/tasks/2/submit",
             data={
                 "resident_id": "1",
-                "poll_answers": json.dumps(
-                    {
-                        "q1": "Парк Урам",
-                        "q2": "Велодорожки и парковки",
-                        "q3": "5 — отлично",
-                    }
-                ),
+                "poll_answers": park_poll_answers(client),
             },
         )
         assert good_poll.status_code == 201
@@ -209,13 +204,7 @@ def test_full_hackathon_case2_flow():
             "/api/tasks/2/submit",
             data={
                 "resident_id": "1",
-                "poll_answers": json.dumps(
-                    {
-                        "q1": "Парк Урам",
-                        "q2": "Велодорожки и парковки",
-                        "q3": "5 — отлично",
-                    }
-                ),
+                "poll_answers": park_poll_answers(client),
             },
         )
         assert repeat_poll.status_code == 400
@@ -249,7 +238,7 @@ def test_full_hackathon_case2_flow():
 
         ok_code = client.post(
             "/api/tasks/3/submit",
-            data={"resident_id": "1", "submitted_code": "KZN-RUN-101"},
+            data={"resident_id": "1", "submitted_code": "PARK-FEST-101"},
         )
         assert ok_code.json()["submission"]["status"] == "approved"
         assert ok_code.json()["points_awarded"] == 30
@@ -257,7 +246,7 @@ def test_full_hackathon_case2_flow():
 
         reused_code = client.post(
             "/api/tasks/3/submit",
-            data={"resident_id": "4", "submitted_code": "KZN-RUN-101"},
+            data={"resident_id": "4", "submitted_code": "PARK-FEST-101"},
         )
         assert reused_code.json()["submission"]["status"] == "rejected"
         assert reused_code.json()["submission"]["ai_verdict"] == "code_already_used"
@@ -267,7 +256,7 @@ def test_full_hackathon_case2_flow():
             "/api/tasks/4/submit",
             data={
                 "resident_id": "1",
-                "report_text": "Проверил освещение и состояние скамеек во дворе у дома на ул. Пушкина: все фонари горят, две скамейки в хорошем состоянии.",
+                "report_text": "Проверил дорожки в сквере на улице Пушкина после снегопада: центральную дорожку расчистили, у бокового входа остался лёд.",
             },
         )
         assert ai_sub.status_code == 201
@@ -312,7 +301,7 @@ def test_full_hackathon_case2_flow():
         assert "auto_moderated_tasks" not in stats
 
 
-def test_shop_debits_the_balance_and_stock_for_only_one_affordable_order():
+def test_shop_debits_the_balance_and_stock_for_only_one_affordable_order(park_poll_answers):
     with TestClient(app) as client:
         assert client.post("/api/demo/reset").status_code == 200
         postcard = next(reward for reward in client.get("/api/rewards").json() if reward["category"] == "postcard")
@@ -320,7 +309,7 @@ def test_shop_debits_the_balance_and_stock_for_only_one_affordable_order():
             "/api/tasks/2/submit",
             data={
                 "resident_id": "1",
-                "poll_answers": json.dumps({"q1": "Парк Урам", "q2": "Велодорожки и парковки", "q3": "5 — отлично"}),
+                "poll_answers": park_poll_answers(client),
             },
         )
         assert poll.status_code == 201

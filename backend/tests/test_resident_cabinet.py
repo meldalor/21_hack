@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 
@@ -13,9 +14,10 @@ from app.main import app  # noqa: E402
 from app.models import Task  # noqa: E402
 
 
-def test_resident_participation_lifecycle_and_idempotency():
+def test_resident_participation_lifecycle_and_idempotency(manual_park_task):
     with TestClient(app) as client:
         client.post("/api/demo/reset")
+        manual_park_task()
 
         # Pending task 3 is hidden from catalog and cannot be started
         catalog = client.get("/api/tasks", params={"role": "resident"}).json()
@@ -25,10 +27,10 @@ def test_resident_participation_lifecycle_and_idempotency():
         # Coordinates present for address & multi-point tasks, empty for online
         subbotnik = next(t for t in catalog if t["id"] == 1)
         online_poll = next(t for t in catalog if t["id"] == 2)
-        metro = next(t for t in catalog if t["id"] == 5)
+        multi_point = next(t for t in catalog if t["location_type"] == "multi" and t["coordinates"])
         assert len(subbotnik["coordinates"]) == 1
         assert online_poll["coordinates"] == []
-        assert len(metro["coordinates"]) == 2
+        assert len(multi_point["coordinates"]) == 2
 
         # A blank report is a form error and must not start participation or create a submission.
         empty_report = client.post("/api/tasks/1/submit", data={"resident_id": "1", "report_text": "   "})
@@ -100,9 +102,10 @@ def test_resident_participation_lifecycle_and_idempotency():
         assert parts_arch["archive"][0]["points_awarded"] == 25
 
 
-def test_deadline_rules_submitted_stays_in_review_and_unsubmitted_expires():
+def test_deadline_rules_submitted_stays_in_review_and_unsubmitted_expires(manual_park_task):
     with TestClient(app) as client:
         client.post("/api/demo/reset")
+        manual_park_task()
 
         # Resident 1 starts task 1 and submits on time; Resident 4 starts task 1 and does NOT submit
         client.post("/api/tasks/1/start", json={"resident_id": 1})
@@ -157,3 +160,45 @@ def test_in_progress_sorted_by_nearest_deadline():
         p = client.get("/api/participations", params={"resident_id": 1}).json()
         ordered_ids = [item["task_id"] for item in p["in_progress"]]
         assert ordered_ids == [1, 2, 4]
+
+
+def test_demo_residents_have_distinct_balances():
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+
+        residents = [user for user in client.get("/api/users").json() if user["role"] == "resident"]
+
+        assert {resident["name"] for resident in residents} == {
+            "Айрат Сафин",
+            "Динара Валиева",
+            "Мария Кузнецова",
+            "Рустам Гарифуллин",
+        }
+        balances = [resident["points_balance"] for resident in residents]
+        assert len(balances) == len(set(balances))
+
+
+def test_seed_corrects_saved_riverfront_points_without_resetting_tasks():
+    with TestClient(app) as client:
+        assert client.post("/api/demo/reset").status_code == 200
+        route = next(
+            task for task in client.get("/api/tasks", params={"role": "resident"}).json()
+            if task["title"] == "Найдите места, где велодорожка внезапно обрывается"
+        )
+        corrected = route["coordinates"]
+        assert [(point["lat"], point["lng"]) for point in corrected] == [
+            (55.802235, 49.109383), (55.804134, 49.146145),
+        ]
+        old_points = [
+            {**corrected[0], "lat": 55.8015, "lng": 49.1088},
+            {**corrected[1], "lat": 55.8037, "lng": 49.1407},
+        ]
+        selected_by_user = {**old_points[1], "label": "Пользовательская точка"}
+        with SessionLocal() as db:
+            db.get(Task, route["id"]).coordinates_json = json.dumps([*old_points, selected_by_user])
+            db.commit()
+
+    with TestClient(app) as client:
+        task = client.get(f"/api/tasks/{route['id']}", params={"resident_id": 1}).json()["task"]
+        assert task["title"] == route["title"]
+        assert task["coordinates"] == [*corrected, selected_by_user]
