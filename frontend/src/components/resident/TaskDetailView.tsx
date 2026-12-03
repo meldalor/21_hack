@@ -286,23 +286,6 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
       )}
 
       {/* Participation outcome / review status card */}
-      {participation && effStatus === "approved" && (
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 space-y-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-emerald-900">
-            <CheckCircle2 className="h-5 w-5 text-[var(--kzn-green)]" />
-            <span>
-              Задание выполнено
-              {participation.points_awarded > 0
-                ? ` · Начислено +${formatPointsLabel(participation.points_awarded)}`
-                : ""}
-            </span>
-          </div>
-          {latestSub?.reviewer_comment && (
-            <p className="text-xs text-emerald-900/90">{latestSub.reviewer_comment}</p>
-          )}
-        </div>
-      )}
-
       {participation && effStatus === "rejected" && (
         <div className="rounded-2xl border border-orange-200 bg-[#FFF4EF] p-4 space-y-1.5">
           <div className="text-sm font-bold text-[#9A3412]">Участие отклонено</div>

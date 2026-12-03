@@ -75,6 +75,15 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
     window.scrollTo({ top: 0, behavior: "instant" });
   };
 
+  const openFromRewards = (taskId: number) => {
+    returnContextRef.current = {
+      subpage: "rewards",
+      scrollY: window.scrollY,
+    };
+    setSelectedTaskId(taskId);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+
   const handleBackFromDetail = () => {
     const ctx = returnContextRef.current;
     setSelectedTaskId(null);
@@ -161,7 +170,7 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
       {selectedTaskId !== null ? (
         <TaskDetailView
           taskId={selectedTaskId}
-          backLabel="Назад к заданиям"
+          backLabel={returnContextRef.current.subpage === "rewards" ? "Назад к наградам" : "Назад к заданиям"}
           onBack={handleBackFromDetail}
           onDataChange={() => {
             load();
@@ -185,7 +194,7 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
           onGoToCatalog={() => setSubpage("catalog")}
         />
       ) : (
-        <RewardsView profile={profile} />
+        <RewardsView profile={profile} onOpenTask={openFromRewards} />
       )}
     </div>
   );
