@@ -1,4 +1,15 @@
-import { Edit3, MapPin, Clock, Users, Camera, CheckCircle2, AlertTriangle, Hourglass } from "lucide-react";
+import {
+  Edit3,
+  MapPin,
+  Clock,
+  Users,
+  Camera,
+  CheckCircle2,
+  AlertTriangle,
+  Hourglass,
+  Flag,
+  ChevronRight,
+} from "lucide-react";
 import type { Task } from "../../types";
 import {
   formatDuration,
@@ -9,7 +20,8 @@ import {
 
 interface Props {
   tasks: Task[];
-  onEditRejected: (task: Task) => void;
+  onOpenTask: (task: Task) => void;
+  onEditTask: (task: Task) => void;
   onCreateNew: () => void;
 }
 
@@ -17,9 +29,10 @@ const STATUS_META: Record<string, { text: string; cls: string; icon: typeof Hour
   pending_moderation: { text: "На модерации", cls: "bg-amber-100 text-amber-900", icon: Hourglass },
   approved: { text: "Опубликовано", cls: "bg-emerald-100 text-emerald-800", icon: CheckCircle2 },
   rejected: { text: "Возвращено на доработку", cls: "bg-red-100 text-red-800", icon: AlertTriangle },
+  completed: { text: "Завершено", cls: "bg-slate-200 text-slate-800", icon: Flag },
 };
 
-export function MyTasksTab({ tasks, onEditRejected, onCreateNew }: Props) {
+export function MyTasksTab({ tasks, onOpenTask, onEditTask, onCreateNew }: Props) {
   if (tasks.length === 0) {
     return (
       <div className="kzn-card p-8 text-center space-y-3">
@@ -41,7 +54,7 @@ export function MyTasksTab({ tasks, onEditRejected, onCreateNew }: Props) {
         return (
           <article key={task.id} className="kzn-card p-5 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${st.cls}`}>
                     <StatusIcon className="h-3.5 w-3.5" />
@@ -51,9 +64,13 @@ export function MyTasksTab({ tasks, onEditRejected, onCreateNew }: Props) {
                     <span className="text-xs text-slate-500">Житель увидит задание после согласования</span>
                   )}
                 </div>
-                <h3 className="mt-1.5 text-base font-bold text-slate-900">
+                <button
+                  type="button"
+                  onClick={() => onOpenTask(task)}
+                  className="mt-1.5 text-left text-base font-bold text-slate-900 hover:text-[var(--kzn-blue)]"
+                >
                   #{task.id} · {task.title}
-                </h3>
+                </button>
               </div>
 
               <div className="rounded-xl bg-[var(--kzn-green-soft)] px-3 py-1.5 text-right">
@@ -99,20 +116,6 @@ export function MyTasksTab({ tasks, onEditRejected, onCreateNew }: Props) {
               )}
             </div>
 
-            {task.criteria.length > 0 && (
-              <div className="text-xs text-slate-600">
-                <span className="font-semibold text-slate-800">Критерии проверки: </span>
-                {task.criteria.join(" · ")}
-              </div>
-            )}
-
-            {task.offline_codes.length > 0 && (
-              <div className="text-xs text-slate-500">
-                <span className="font-semibold text-slate-700">Одноразовые коды: </span>
-                {task.offline_codes.map((c) => `${c.code}${c.used_by ? " (погашен)" : ""}`).join(", ")}
-              </div>
-            )}
-
             {task.moderation_comment && (
               <div
                 className={`rounded-xl border p-3 text-xs ${
@@ -126,18 +129,31 @@ export function MyTasksTab({ tasks, onEditRejected, onCreateNew }: Props) {
               </div>
             )}
 
-            {task.status === "rejected" && (
-              <div className="pt-1">
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => onOpenTask(task)}
+                className="kzn-btn-secondary inline-flex items-center gap-1 px-3.5 py-2 text-xs"
+              >
+                <span>Открыть карточку</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+
+              {task.status !== "completed" && (
                 <button
                   type="button"
-                  onClick={() => onEditRejected(task)}
-                  className="kzn-btn-secondary inline-flex items-center gap-1.5 px-4 py-2 text-xs"
+                  onClick={() => onEditTask(task)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   <Edit3 className="h-3.5 w-3.5" />
-                  Открыть, исправить и отправить повторно
+                  <span>
+                    {task.status === "rejected"
+                      ? "Исправить и отправить повторно"
+                      : "Редактировать (на модерацию)"}
+                  </span>
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </article>
         );
       })}

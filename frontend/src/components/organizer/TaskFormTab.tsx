@@ -404,7 +404,8 @@ export function TaskFormTab({ editingTask, onCancelEdit, onSaved, onGoToMyTasks 
       {editingTask && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           <div>
-            <span className="font-bold">Доработка возвращённого задания #{editingTask.id}.</span>{" "}
+            <span className="font-bold">Редактирование задания #{editingTask.id}.</span>{" "}
+            <span>После сохранения заявка будет отправлена на повторную модерацию. </span>
             {editingTask.moderation_comment && (
               <span>Замечание модератора: «{editingTask.moderation_comment}»</span>
             )}

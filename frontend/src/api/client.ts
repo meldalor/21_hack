@@ -48,10 +48,11 @@ export const api = {
   suggestAddresses: (query: string) =>
     request<AddressSuggestResponse>(`/api/addresses/suggest?q=${encodeURIComponent(query)}`),
 
-  getTasks: (role: Role, status?: string, organizerId?: number) => {
+  getTasks: (role: Role, status?: string, organizerId?: number, residentId?: number) => {
     const params = new URLSearchParams({ role });
     if (status) params.set("status", status);
     if (typeof organizerId === "number") params.set("organizer_id", String(organizerId));
+    if (typeof residentId === "number") params.set("resident_id", String(residentId));
     return request<Task[]>(`/api/tasks?${params.toString()}`);
   },
 
@@ -92,6 +93,11 @@ export const api = {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ decision, comment }),
+    }),
+
+  completeTask: (taskId: number) =>
+    request<Task>(`/api/tasks/${taskId}/complete`, {
+      method: "PATCH",
     }),
 
   submitTask: (
@@ -137,7 +143,7 @@ export const api = {
 
   reviewSubmission: (
     submissionId: number,
-    decision: "approved" | "needs_revision" | "rejected",
+    decision: "approved" | "needs_revision" | "rejected" | "escalated_moderator",
     comment: string
   ) =>
     request<{

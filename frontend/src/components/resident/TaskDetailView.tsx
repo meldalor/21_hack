@@ -160,31 +160,21 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
       });
 
       const sub = res.submission;
+      // Status cards below already display the exact outcome without duplicating banners
       if (sub.status === "approved") {
-        setFeedback({
-          type: res.points_awarded > 0 ? "ok" : "warn",
-          text:
-            res.points_awarded > 0
-              ? `Готово! Начислено +${formatPointsLabel(res.points_awarded)}.`
-              : sub.reviewer_comment || res.award_message || "Выполнение зафиксировано.",
-        });
+        setFeedback(
+          res.points_awarded === 0
+            ? {
+                type: "warn",
+                text: sub.reviewer_comment || res.award_message || "Выполнение зафиксировано без повторного начисления.",
+              }
+            : null
+        );
         setShowSubmitForm(false);
       } else if (sub.status === "needs_revision" || sub.status === "rejected") {
-        setFeedback({
-          type: "err",
-          text: sub.reviewer_comment || "Отчёт требует доработки.",
-        });
-      } else if (sub.status === "escalated_moderator") {
-        setFeedback({
-          type: "warn",
-          text: sub.reviewer_comment || "Отчёт направлен модератору на проверку.",
-        });
-        setShowSubmitForm(false);
+        setFeedback(null);
       } else {
-        setFeedback({
-          type: "ok",
-          text: "Отчёт отправлен и перешёл в раздел «Мои задания · На проверке».",
-        });
+        setFeedback(null);
         setShowSubmitForm(false);
       }
 
@@ -324,7 +314,9 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
 
       {participation && effStatus === "expired" && (
         <div className="rounded-2xl border border-slate-200 bg-slate-100 p-4 text-sm font-semibold text-slate-700">
-          Приём отчётов завершён — срок отправки подтверждения истёк.
+          {task.status === "completed"
+            ? "Задание завершено организатором — приём отчётов закрыт."
+            : "Приём отчётов завершён — срок отправки подтверждения истёк."}
         </div>
       )}
 
@@ -658,63 +650,41 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
         </section>
       )}
 
-      {/* Primary Action Bar — fixed bottom bar on mobile, normal block on desktop */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--kzn-border)] bg-white/95 px-4 py-3 shadow-[var(--kzn-shadow-l)] backdrop-blur-sm lg:static lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none">
-        <div className="mx-auto max-w-3xl">
-          {!participation && !isDeadlinePassed && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleStartTask}
-              className="kzn-btn-primary flex w-full items-center justify-center gap-2 py-3 text-sm"
-            >
-              <Play className="h-4 w-4" />
-              <span>{busy ? "Сохраняем участие..." : "Начать выполнение"}</span>
-            </button>
-          )}
+      {/* Primary Action Bar — rendered only when there is an actionable CTA (no duplicate status banner) */}
+      {((!participation) || (canOpenConfirmForm && !showSubmitForm)) && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--kzn-border)] bg-white/95 px-4 py-3 shadow-[var(--kzn-shadow-l)] backdrop-blur-sm lg:static lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none">
+          <div className="mx-auto max-w-3xl">
+            {!participation && !isDeadlinePassed && task.status === "approved" && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleStartTask}
+                className="kzn-btn-primary flex w-full items-center justify-center gap-2 py-3 text-sm"
+              >
+                <Play className="h-4 w-4" />
+                <span>{busy ? "Сохраняем участие..." : "Начать выполнение"}</span>
+              </button>
+            )}
 
-          {!participation && isDeadlinePassed && (
-            <div className="rounded-lg bg-[var(--kzn-secondary-bg)] py-3 text-center text-sm font-semibold text-[var(--kzn-muted)]">
-              Приём отчётов завершён
-            </div>
-          )}
+            {!participation && (isDeadlinePassed || task.status === "completed") && (
+              <div className="rounded-lg bg-[var(--kzn-secondary-bg)] py-3 text-center text-sm font-semibold text-[var(--kzn-muted)]">
+                {task.status === "completed" ? "Задание завершено организатором" : "Приём отчётов завершён"}
+              </div>
+            )}
 
-          {canOpenConfirmForm && !showSubmitForm && (
-            <button
-              type="button"
-              onClick={openConfirmFormAndScroll}
-              className="kzn-btn-primary flex w-full items-center justify-center gap-2 py-3 text-sm"
-            >
-              <Sparkles className="h-4 w-4" />
-              <span>{getConfirmActionLabel(task.verification_mode, effStatus === "needs_revision")}</span>
-            </button>
-          )}
-
-          {participation && (effStatus === "pending_organizer" || effStatus === "escalated_moderator") && (
-            <div className="rounded-lg bg-[#E4EAF5] py-3 text-center text-sm font-semibold text-[var(--kzn-blue)]">
-              {effStatus === "escalated_moderator" ? "У модератора · ожидает решения" : "На проверке · ожидает решения"}
-            </div>
-          )}
-
-          {participation && effStatus === "expired" && (
-            <div className="rounded-lg bg-[var(--kzn-secondary-bg)] py-3 text-center text-sm font-semibold text-[var(--kzn-muted)]">
-              Приём отчётов завершён
-            </div>
-          )}
-
-          {participation && effStatus === "approved" && (
-            <div className="rounded-lg bg-[var(--kzn-green-soft)] py-3 text-center text-sm font-bold text-[var(--kzn-green)]">
-              Выполнено · +{formatPointsLabel(participation.points_awarded || task.points)}
-            </div>
-          )}
-
-          {participation && effStatus === "rejected" && (
-            <div className="rounded-lg bg-[#FFF4EF] py-3 text-center text-sm font-semibold text-[#C2410C]">
-              Отклонено
-            </div>
-          )}
+            {canOpenConfirmForm && !showSubmitForm && (
+              <button
+                type="button"
+                onClick={openConfirmFormAndScroll}
+                className="kzn-btn-primary flex w-full items-center justify-center gap-2 py-3 text-sm"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>{getConfirmActionLabel(task.verification_mode, effStatus === "needs_revision")}</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

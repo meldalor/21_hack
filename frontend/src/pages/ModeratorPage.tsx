@@ -277,15 +277,16 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
       <section className="kzn-card p-5">
         <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
           <ShieldAlert className="h-5 w-5 text-red-600" />
-          Спорные и подозрительные отчёты — эскалации агента ({escalatedSubs.length})
+          Спорные отчёты, переданные организаторами ({escalatedSubs.length})
         </h2>
         <p className="mt-0.5 text-xs text-slate-500">
-          Сюда попадают только неоднозначные кейсы, дубли фотографий (SHA-256) или повторы текста.
+          Обычные отчёты жителей проверяют организаторы заданий (и автоматика). Сюда попадают только спорные случаи,
+          явно переданные организатором модератору.
         </p>
 
         {escalatedSubs.length === 0 ? (
           <div className="mt-4 rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">
-            Спорных случаев сейчас нет. Для демонстрации загрузите повторно то же фото в задании «Субботник».
+            Спорных обращений от организаторов сейчас нет.
           </div>
         ) : (
           <div className="mt-4 space-y-4">
