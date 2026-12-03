@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -12,6 +12,25 @@ engine = create_engine(DATABASE_URL, connect_args=connect_args)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
+_TASK_MIGRATION_COLUMNS: dict[str, str] = {
+    "location_type": "VARCHAR(16) NOT NULL DEFAULT 'online'",
+    "address_raw": "VARCHAR(300)",
+    "address_normalized": "VARCHAR(300)",
+    "address_verified_source": "VARCHAR(32)",
+    "location_zone": "TEXT",
+    "schedule_mode": "VARCHAR(16) NOT NULL DEFAULT 'flexible'",
+    "event_start_at": "VARCHAR(32)",
+    "event_end_at": "VARCHAR(32)",
+    "report_deadline_at": "VARCHAR(32)",
+    "duration_minutes": "INTEGER",
+    "max_participants": "INTEGER",
+    "steps_instructions": "TEXT NOT NULL DEFAULT ''",
+    "training_material": "TEXT",
+    "criteria_json": "TEXT",
+    "photo_requirement_note": "TEXT",
+    "participant_note": "TEXT",
+}
+
 
 def get_db():
     db = SessionLocal()
@@ -21,7 +40,19 @@ def get_db():
         db.close()
 
 
+def _ensure_sqlite_columns() -> None:
+    if not DATABASE_URL.startswith("sqlite"):
+        return
+    with engine.begin() as conn:
+        rows = conn.execute(text("PRAGMA table_info(tasks)")).fetchall()
+        existing = {row[1] for row in rows}
+        for col_name, col_ddl in _TASK_MIGRATION_COLUMNS.items():
+            if col_name not in existing:
+                conn.execute(text(f"ALTER TABLE tasks ADD COLUMN {col_name} {col_ddl}"))
+
+
 def init_db() -> None:
     from app import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_columns()

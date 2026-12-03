@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { ShieldAlert, Sparkles, Check, X, RotateCcw, Bot } from "lucide-react";
+import { ShieldAlert, Sparkles, Check, X, RotateCcw, Bot, MapPin, Clock } from "lucide-react";
 import { api } from "../api/client";
 import type { ModerationStats, Submission, Task } from "../types";
+import {
+  formatDuration,
+  formatKazanDateTime,
+  formatLocationSummary,
+  formatScheduleSummary,
+} from "../utils/taskFormat";
 import { AgentTraceBox } from "../components/AgentTraceBox";
 
 interface Props {
@@ -188,9 +194,38 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
                 </div>
 
                 {task.description && <p className="text-sm text-slate-600">{task.description}</p>}
-                <div className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">
-                  <span className="font-semibold">Условия проверки ({task.verification_mode}): </span>
-                  {task.conditions}
+
+                <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5 text-[var(--kzn-blue)]" />
+                    {formatLocationSummary(task)}
+                    {task.address_verified_source === "demo_directory" && (
+                      <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                        демосправочник
+                      </span>
+                    )}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="h-3.5 w-3.5 text-[var(--kzn-teal-dark)]" />
+                    {formatScheduleSummary(task)} · отчёт до {formatKazanDateTime(task.report_deadline_at)}
+                    {formatDuration(task.duration_minutes) ? ` (${formatDuration(task.duration_minutes)})` : ""}
+                  </span>
+                </div>
+
+                <div className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700 space-y-1">
+                  <div className="font-semibold">
+                    Условия и критерии проверки ({task.verification_mode}
+                    {task.requires_photo ? ", фото обязательно" : ""}):
+                  </div>
+                  {task.criteria.length > 0 ? (
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {task.criteria.map((c, idx) => (
+                        <li key={idx}>{c}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div>{task.conditions}</div>
+                  )}
                 </div>
 
                 {task.ai_precheck && (

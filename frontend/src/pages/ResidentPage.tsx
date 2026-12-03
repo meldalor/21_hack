@@ -11,9 +11,22 @@ import {
   AlertCircle,
   KeyRound,
   FileText,
+  MapPin,
+  Timer,
+  Camera,
+  Users,
+  BookOpen,
+  Info,
 } from "lucide-react";
 import { api } from "../api/client";
 import type { Reward, Task, UserProfile } from "../types";
+import {
+  formatDuration,
+  formatKazanDateTime,
+  formatLocationSummary,
+  formatScheduleSummary,
+  formatVerificationMode,
+} from "../utils/taskFormat";
 import { AgentTraceBox } from "../components/AgentTraceBox";
 
 interface Props {
@@ -45,6 +58,7 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
 
   const [reportText, setReportText] = useState("");
   const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [pollAnswers, setPollAnswers] = useState<Record<string, string>>({});
   const [offlineCode, setOfflineCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -70,14 +84,22 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
     setActiveTaskId(activeTaskId === task.id ? null : task.id);
     setReportText("");
     setPhotoFile(null);
+    setPhotoError(null);
     setPollAnswers({});
     setOfflineCode("");
     setFeedback(null);
   };
 
   const handleSubmit = async (task: Task) => {
-    setSubmitting(true);
     setFeedback(null);
+    setPhotoError(null);
+
+    if (task.requires_photo && (task.verification_mode === "manual" || task.verification_mode === "ai_assist") && !photoFile) {
+      setPhotoError("Для этого задания обязательно приложить фотографию.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
       const res = await api.submitTask(task.id, {
         residentId: 1,
@@ -109,7 +131,7 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
       } else {
         setFeedback({
           type: "ok",
-          text: "Отчёт отправлен организатору на проверку. Статус можно отслеживать во вкладке «Мои отчёты».",
+          text: "Отчёт отправлен организатору на проверку. Статус можно отслеживать во вкладке «Отчёты».",
         });
       }
 
@@ -165,7 +187,7 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
       </section>
 
       {/* Tabs */}
-      <div className="mb-4 grid grid-cols-3 gap-2 rounded-xl bg-white p-1.5 border border-[var(--kzn-border)]">
+      <div className="mb-4 grid grid-cols-3 gap-2 rounded-xl border border-[var(--kzn-border)] bg-white p-1.5">
         <button
           type="button"
           onClick={() => {
@@ -230,9 +252,11 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
             const mode = MODE_LABELS[task.verification_mode] ?? MODE_LABELS.manual;
             const isOpen = activeTaskId === task.id;
             const isCompleted = completedIds.has(task.id);
+            const durationLabel = formatDuration(task.duration_minutes);
 
             return (
-              <article key={task.id} className="kzn-card p-4 sm:p-5">
+              <article key={task.id} className="kzn-card p-4 sm:p-5 space-y-3.5">
+                {/* Header: Title, points, location/format, deadline, duration */}
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -254,21 +278,114 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
                   </div>
                 </div>
 
-                {task.description && <p className="mt-2 text-sm text-slate-600">{task.description}</p>}
-
-                <div className="mt-3 rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
-                  <div className="font-semibold text-slate-800">Условия подтверждения:</div>
-                  <p className="mt-0.5">{task.conditions}</p>
-                  <div className="mt-2 flex flex-wrap items-center gap-3 text-slate-500">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3.5 w-3.5" /> До {task.deadline}
+                {/* Key metadata: place/format, schedule, deadline, duration */}
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5 rounded-xl bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
+                  <span className="inline-flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--kzn-blue)]" />
+                    <span>{formatLocationSummary(task)}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--kzn-teal-dark)]" />
+                    <span>
+                      Отчёт до {formatKazanDateTime(task.report_deadline_at)} (Казань, UTC+3)
                     </span>
-                    <span>Организатор: {task.organizer_name}</span>
-                    <span>{task.is_one_time ? "Одноразовое" : "Многоразовое"}</span>
+                  </span>
+                  {task.schedule_mode === "fixed" && task.event_start_at && (
+                    <span className="inline-flex items-center gap-1.5 text-slate-600">
+                      <span>Проведение: {formatScheduleSummary(task)}</span>
+                    </span>
+                  )}
+                  {durationLabel && (
+                    <span className="inline-flex items-center gap-1 text-slate-600">
+                      <Timer className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      <span>Длительность: {durationLabel}</span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Section: О задании */}
+                {task.description && (
+                  <div className="text-sm">
+                    <div className="text-xs font-bold uppercase tracking-wide text-slate-500">О задании</div>
+                    <p className="mt-1 text-slate-700">{task.description}</p>
+                  </div>
+                )}
+
+                {/* Section: Как выполнить */}
+                {task.steps_instructions && (
+                  <div className="text-sm">
+                    <div className="text-xs font-bold uppercase tracking-wide text-slate-500">Как выполнить</div>
+                    <p className="mt-1 whitespace-pre-line text-slate-700">{task.steps_instructions}</p>
+                  </div>
+                )}
+
+                {/* Section: Условия выполнения */}
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 text-xs text-slate-700 space-y-2">
+                  <div className="font-bold uppercase tracking-wide text-slate-600">Условия выполнения</div>
+                  {task.criteria.length > 0 ? (
+                    <ul className="list-disc space-y-1 pl-4">
+                      {task.criteria.map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>{task.conditions}</p>
+                  )}
+
+                  {/* Badges next to conditions: photo, one-time, max participants */}
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {task.requires_photo && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 font-semibold text-blue-800">
+                        <Camera className="h-3 w-3" />
+                        Фото обязательно
+                        {task.photo_requirement_note ? `: ${task.photo_requirement_note}` : ""}
+                      </span>
+                    )}
+                    {task.is_one_time && (
+                      <span className="rounded-full bg-slate-200/80 px-2.5 py-0.5 font-semibold text-slate-700">
+                        Выполнить можно один раз
+                      </span>
+                    )}
+                    {task.max_participants && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/80 px-2.5 py-0.5 font-semibold text-slate-700">
+                        <Users className="h-3 w-3" />
+                        Лимит мест: {task.max_participants}
+                      </span>
+                    )}
                   </div>
                 </div>
 
-                <div className="mt-4">
+                {/* Section: Как подтвердить */}
+                <div className="text-xs text-slate-600">
+                  <span className="font-bold uppercase tracking-wide text-slate-500">Как подтвердить: </span>
+                  <span className="text-slate-800">{formatVerificationMode(task.verification_mode)}</span>
+                  <span className="text-slate-400"> · Организатор: {task.organizer_name}</span>
+                </div>
+
+                {/* Optional: Обучение перед выполнением (shown ONLY when filled) */}
+                {task.training_material && (
+                  <div className="flex items-start gap-2 rounded-xl border border-teal-200 bg-teal-50/50 p-3 text-xs text-teal-950">
+                    <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[var(--kzn-teal-dark)]" />
+                    <div>
+                      <div className="font-semibold">Обучение перед выполнением</div>
+                      <p className="mt-0.5 whitespace-pre-line">{task.training_material}</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Optional: Примечание для участников (shown ONLY when filled) */}
+                {task.participant_note && (
+                  <div className="flex items-start gap-2 rounded-xl border border-blue-100 bg-blue-50/50 p-3 text-xs text-slate-700">
+                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />
+                    <div>
+                      <div className="font-semibold text-slate-800">Примечание для участников</div>
+                      <p className="mt-0.5">{task.participant_note}</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Action button */}
+                <div className="pt-1">
                   <button
                     type="button"
                     onClick={() => openTaskForm(task)}
@@ -287,7 +404,7 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
                 </div>
 
                 {isOpen && (
-                  <div className="mt-4 space-y-3 border-t border-slate-200 pt-4">
+                  <div className="space-y-3 border-t border-slate-200 pt-4">
                     {task.verification_mode === "poll" && (
                       <div className="space-y-3">
                         {task.poll_questions.map((q, idx) => (
@@ -350,14 +467,22 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
                         <div>
                           <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
                             <Upload className="h-3.5 w-3.5" />
-                            Фотография подтверждения (опционально · проверяется на дубли SHA-256)
+                            Фотография подтверждения{" "}
+                            {task.requires_photo ? "(обязательно)" : "(опционально · проверяется на дубли SHA-256)"}
                           </label>
+                          {task.requires_photo && task.photo_requirement_note && (
+                            <p className="mb-1 text-xs text-slate-500">{task.photo_requirement_note}</p>
+                          )}
                           <input
                             type="file"
                             accept="image/*"
-                            onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
+                            onChange={(e) => {
+                              setPhotoFile(e.target.files?.[0] ?? null);
+                              setPhotoError(null);
+                            }}
                             className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-700 hover:file:bg-slate-200"
                           />
+                          {photoError && <p className="mt-1 text-xs font-medium text-red-600">{photoError}</p>}
                         </div>
                       </>
                     )}
@@ -390,7 +515,7 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
           {profile?.submissions.map((sub) => {
             const st = SUB_STATUS_META[sub.status] ?? { label: sub.status, cls: "bg-slate-100 text-slate-700" };
             return (
-              <div key={sub.id} className="kzn-card p-4 space-y-2.5">
+              <div key={sub.id} className="kzn-card space-y-2.5 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-semibold text-slate-900">
                     #{sub.id} · {sub.task_title}
@@ -409,7 +534,7 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
 
                 {sub.report_text && <p className="text-sm text-slate-700">{sub.report_text}</p>}
                 {sub.submitted_code && (
-                  <div className="text-xs font-mono text-slate-600">Введённый код: {sub.submitted_code}</div>
+                  <div className="font-mono text-xs text-slate-600">Введённый код: {sub.submitted_code}</div>
                 )}
                 {sub.photo_url && (
                   <img
@@ -454,7 +579,10 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
                       <h3 className="mt-0.5 text-base font-bold text-slate-900">{reward.title}</h3>
                       <p className="mt-1 text-xs text-slate-600">{reward.description}</p>
                       <div className="mt-2 text-xs text-slate-500">
-                        Остаток: <span className={outOfStock ? "font-bold text-red-600" : "font-semibold"}>{reward.stock} шт.</span>
+                        Остаток:{" "}
+                        <span className={outOfStock ? "font-bold text-red-600" : "font-semibold"}>
+                          {reward.stock} шт.
+                        </span>
                       </div>
                     </div>
                     <div className="shrink-0 text-right">
@@ -468,7 +596,11 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
                             : "kzn-btn-primary"
                         }`}
                       >
-                        {outOfStock ? "Нет в наличии" : notEnough ? `Не хватает ${reward.cost_points - balance} б.` : "Обменять"}
+                        {outOfStock
+                          ? "Нет в наличии"
+                          : notEnough
+                          ? `Не хватает ${reward.cost_points - balance} б.`
+                          : "Обменять"}
                       </button>
                     </div>
                   </div>
@@ -477,7 +609,6 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
             })}
           </div>
 
-          {/* Redeemed rewards with QR */}
           <div className="space-y-3">
             <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
               <Award className="h-5 w-5 text-[var(--kzn-green)]" />
@@ -505,7 +636,6 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
             ))}
           </div>
 
-          {/* Point history */}
           {profile && profile.transactions.length > 0 && (
             <div className="kzn-card p-4">
               <h3 className="mb-3 text-sm font-bold text-slate-900">История баллов</h3>
