@@ -1,0 +1,26 @@
+services:
+  app:
+    image: gorod-govorit-spasibo:demo
+    build:
+      context: .
+      args:
+        VITE_DGIS_API_KEY: ${VITE_DGIS_API_KEY:-}
+    ports:
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-8080}:8080"
+    environment:
+      ADDRESS_DIRECTORY_MODE: ${ADDRESS_DIRECTORY_MODE:-}
+      DGIS_GEOCODER_API_KEY: ${DGIS_GEOCODER_API_KEY:-}
+      GIGACHAT_AUTH_KEY: ${GIGACHAT_AUTH_KEY:-}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
+      GIGACHAT_MODEL: ${GIGACHAT_MODEL:-GigaChat-2}
+    volumes:
+      - app_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  app_data:

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 import secrets
 from contextlib import asynccontextmanager
@@ -9,6 +10,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy.exc import IntegrityError
@@ -44,7 +46,7 @@ from app.validation import (
     validate_report_text_value,
 )
 
-UPLOADS_DIR = BASE_DIR / "uploads"
+UPLOADS_DIR = Path(os.getenv("UPLOADS_DIR", str(BASE_DIR / "uploads"))).resolve()
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 KAZAN_TZ = timezone(timedelta(hours=3))
@@ -1451,3 +1453,14 @@ def get_moderation_stats(db: Session = Depends(get_db)):
 def reset_demo_data(db: Session = Depends(get_db)):
     seed_database(db, force_reset=True)
     return {"status": "reset_ok"}
+
+
+if frontend_dir := os.getenv("FRONTEND_DIST_DIR"):
+    frontend_dist = Path(frontend_dir)
+    app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="frontend-assets")
+
+    @app.api_route("/{page_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    def serve_frontend(page_path: str):
+        if page_path.split("/", 1)[0] == "api" or "." in page_path.rsplit("/", 1)[-1]:
+            raise HTTPException(status_code=404, detail="Страница не найдена")
+        return FileResponse(frontend_dist / "index.html", headers={"Cache-Control": "no-cache"})
