@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -12,25 +13,16 @@ from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from app.models import PointTransaction, Submission, Task
+from app.validation import (
+    LOW_EFFORT_PATTERNS,
+    MIN_REPORT_LENGTH,
+    SPAM_KEYWORDS,
+    find_prohibited_content,
+)
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
 KAZAN_TZ = timezone(timedelta(hours=3))
-MIN_REPORT_LENGTH = 20
-LOW_EFFORT_PATTERNS = {
-    "ок",
-    "окей",
-    "сделал",
-    "выполнил",
-    "готово",
-    "был",
-    "участвовал",
-    "тест",
-    "123",
-    "да",
-    "+",
-}
-SPAM_KEYWORDS = ("казино", "крипто", "ставк", "кредит без", "купите прямо сейчас", "паспорт", "снилс")
 
 _token_cache: dict[str, Any] = {"token": None, "expires_at": 0.0}
 
@@ -57,7 +49,7 @@ def _get_gigachat_token() -> str | None:
 
     scope = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS").strip()
     try:
-        with httpx.Client(verify=False, timeout=5.0) as client:
+        with httpx.Client(verify=False, timeout=8.0) as client:
             resp = client.post(
                 "https://ngw.devices.sberbank.ru:9443/api/v2/oauth",
                 headers={
@@ -87,7 +79,7 @@ def _call_gigachat_json(system_prompt: str, user_prompt: str) -> dict[str, Any] 
         return None
     model = os.getenv("GIGACHAT_MODEL", "GigaChat").strip()
     try:
-        with httpx.Client(verify=False, timeout=6.5) as client:
+        with httpx.Client(verify=False, timeout=12.0) as client:
             resp = client.post(
                 "https://gigachat.devices.sberbank.ru/api/v1/chat/completions",
                 headers={
@@ -206,10 +198,11 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
 
     # Step 3: policy & clarity audit (GigaChat with deterministic fallback)
     t2 = time.perf_counter()
-    combined = f"{task.title} {task.description} {task.conditions} {task.steps_instructions}".lower()
-    found_spam = [kw for kw in SPAM_KEYWORDS if kw in combined]
-    if found_spam:
-        issues.append(f"Обнаружены недопустимые слова или запрос ПДн: {', '.join(found_spam)}.")
+    combined = f"{task.title} {task.description} {task.conditions} {task.steps_instructions}"
+    prohibited_err = find_prohibited_content(combined)
+    found_spam = [kw for kw in SPAM_KEYWORDS if kw in combined.lower()]
+    if prohibited_err:
+        issues.append(prohibited_err)
 
     llm_data = _call_gigachat_json(
         system_prompt=(

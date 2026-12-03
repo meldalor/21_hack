@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { ShieldAlert, Sparkles, Check, X, RotateCcw, Bot, MapPin, Clock } from "lucide-react";
+import { ShieldAlert, Sparkles, Check, X, RotateCcw, MapPin, Clock } from "lucide-react";
 import { api } from "../api/client";
-import type { ModerationStats, Submission, Task } from "../types";
+import type { Submission, Task } from "../types";
 import {
   formatDuration,
   formatKazanDateTime,
@@ -16,7 +16,6 @@ interface Props {
 }
 
 export function ModeratorPage({ refreshTick, onDataChange }: Props) {
-  const [stats, setStats] = useState<ModerationStats | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [taskComments, setTaskComments] = useState<Record<number, string>>({});
@@ -26,12 +25,10 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [st, t, s] = await Promise.all([
-      api.getStats(),
+    const [t, s] = await Promise.all([
       api.getTasks("moderator"),
       api.getSubmissions(),
     ]);
-    setStats(st);
     setTasks(t);
     setSubmissions(s);
   }, []);
@@ -39,19 +36,6 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
   useEffect(() => {
     load();
   }, [load, refreshTick]);
-
-  const handleToggleAutoApprove = async () => {
-    if (!stats) return;
-    const next = !stats.auto_approve_safe_tasks;
-    await api.setAutoApprove(next);
-    setNotice(
-      next
-        ? "Включено автосогласование типовых заявок (низкий риск и уверенность агента ≥ 85%)."
-        : "Автосогласование отключено: все новые заявки попадают в ручную очередь."
-    );
-    await load();
-    onDataChange();
-  };
 
   const handleModerateTask = async (task: Task, decision: "approved" | "rejected") => {
     setNotice(null);
@@ -118,73 +102,19 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--kzn-navy)]">
-            Панель модератора · Центр автоматизации
-          </h1>
-          <p className="text-sm text-slate-600">
-            Контроль качества заявок, разбор только спорных случаев и метрики снижения ручной нагрузки
-          </p>
-        </div>
-
-        {stats && (
-          <button
-            type="button"
-            onClick={handleToggleAutoApprove}
-            className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-              stats.auto_approve_safe_tasks
-                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            <Bot className="h-4 w-4" />
-            <span>
-              Авто-допуск типовых заявок: {stats.auto_approve_safe_tasks ? "ВКЛ" : "ВЫКЛ"}
-            </span>
-          </button>
-        )}
+      <div>
+        <h1 className="text-xl font-bold text-[var(--kzn-navy)]">
+          Панель модератора
+        </h1>
+        <p className="text-sm text-slate-600">
+          Контроль качества заявок на задания и разбор спорных случаев от организаторов
+        </p>
       </div>
 
       {notice && (
         <div className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">
           {notice}
         </div>
-      )}
-
-      {/* Moderation KPI Cards */}
-      {stats && (
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="kzn-card p-4">
-            <div className="text-xs font-medium text-slate-500">Автообработка отчётов</div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-[var(--kzn-green)]">
-                {stats.automation_rate_percent}%
-              </span>
-              <span className="text-xs text-slate-500">
-                ({stats.auto_processed_submissions} из {stats.total_submissions})
-              </span>
-            </div>
-          </div>
-
-          <div className="kzn-card p-4">
-            <div className="text-xs font-medium text-slate-500">Новые заявки на задания</div>
-            <div className="mt-1 text-2xl font-bold text-[var(--kzn-blue)]">{stats.pending_tasks}</div>
-            <div className="text-xs text-slate-500">автосогласовано: {stats.auto_moderated_tasks}</div>
-          </div>
-
-          <div className="kzn-card p-4">
-            <div className="text-xs font-medium text-slate-500">Спорные эскалации</div>
-            <div className="mt-1 text-2xl font-bold text-amber-600">{stats.escalated_submissions}</div>
-            <div className="text-xs text-slate-500">переданы организаторами</div>
-          </div>
-
-          <div className="kzn-card p-4">
-            <div className="text-xs font-medium text-slate-500">Поймано дублей / фрода</div>
-            <div className="mt-1 text-2xl font-bold text-red-600">{stats.duplicates_caught}</div>
-            <div className="text-xs text-slate-500">SHA-256 фото, текст, коды</div>
-          </div>
-        </section>
       )}
 
       {/* Queue 1: Pending Tasks */}

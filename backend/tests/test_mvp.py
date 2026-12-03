@@ -105,17 +105,12 @@ def test_full_hackathon_case2_flow():
         res_ids = {t["id"] for t in client.get("/api/tasks", params={"role": "resident"}).json()}
         assert new_task_id in res_ids
 
-        # 3. Subbotnik (+25): incomplete report is auto-returned for revision without bothering organizer
+        # 3. Subbotnik (+25): too short / low-effort report is blocked BEFORE submission (422)
         incomplete = client.post(
             "/api/tasks/1/submit",
             data={"resident_id": "1", "report_text": "был"},
         )
-        assert incomplete.status_code == 201
-        inc_body = incomplete.json()
-        assert inc_body["submission"]["status"] == "needs_revision"
-        assert inc_body["submission"]["auto_processed"] is True
-        assert inc_body["points_awarded"] == 0
-        assert inc_body["new_balance"] == 0
+        assert incomplete.status_code == 422
 
         # Valid report with photo -> goes to organizer -> organizer approves -> +25 points
         sample_photo = b"\x89PNG\r\n\x1a\nfake-image-bytes-kazan-park-2026"
@@ -132,6 +127,16 @@ def test_full_hackathon_case2_flow():
         assert valid_sub.json()["submission"]["status"] == "pending_organizer"
         assert valid_sub.json()["submission"]["photo_hash"] is not None
 
+        # Duplicate submission while already in review -> blocked (400)
+        dup_active = client.post(
+            "/api/tasks/1/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Пытаюсь отправить второй отчёт, пока первый ещё проверяется организатором.",
+            },
+        )
+        assert dup_active.status_code == 400
+
         review_ok = client.patch(
             f"/api/submissions/{sub_id}/review",
             json={"decision": "approved", "comment": "Спасибо за участие!"},
@@ -140,12 +145,22 @@ def test_full_hackathon_case2_flow():
         assert review_ok.json()["points_awarded"] == 25
         assert review_ok.json()["resident_balance"] == 25
 
-        # Duplicate photo upload -> caught by SHA-256 anti-fraud -> routed to organizer with duplicate_flag
-        dup_photo_sub = client.post(
+        # Repeat submission on completed one-time task -> blocked (400), balance unchanged
+        repeat_sub = client.post(
             "/api/tasks/1/submit",
             data={
                 "resident_id": "1",
-                "report_text": "Отправляю ещё один подробный отчёт по уборке парка имени Горького сегодня.",
+                "report_text": "Дополнительный повторный отчёт об участии в субботнике в парке Горького.",
+            },
+        )
+        assert repeat_sub.status_code == 400
+
+        # Duplicate photo upload by another resident -> caught by SHA-256 anti-fraud -> routed to organizer
+        dup_photo_sub = client.post(
+            "/api/tasks/1/submit",
+            data={
+                "resident_id": "4",
+                "report_text": "Отправляю подробный отчёт по уборке парка имени Горького с чужой фотографией.",
             },
             files={"photo": ("park_copy.png", sample_photo, "image/png")},
         )
@@ -162,32 +177,12 @@ def test_full_hackathon_case2_flow():
         assert esc.status_code == 200
         assert esc.json()["submission"]["status"] == "escalated_moderator"
 
-        # Repeat submission on one-time task with unique text -> even if approved, NO double points!
-        repeat_sub = client.post(
-            "/api/tasks/1/submit",
-            data={
-                "resident_id": "1",
-                "report_text": "Дополнительный повторный отчёт об участии в субботнике в парке Горького.",
-            },
-        )
-        assert repeat_sub.status_code == 201
-        repeat_id = repeat_sub.json()["submission"]["id"]
-        review_repeat = client.patch(
-            f"/api/submissions/{repeat_id}/review",
-            json={"decision": "approved", "comment": ""},
-        )
-        assert review_repeat.status_code == 200
-        assert review_repeat.json()["points_awarded"] == 0
-        assert review_repeat.json()["resident_balance"] == 25
-
-        # 4. Embedded mini-poll (+5): incomplete fails; complete auto-approves; repeat gives 0
+        # 4. Embedded mini-poll (+5): incomplete blocked (422); complete auto-approves; repeat blocked (400)
         bad_poll = client.post(
             "/api/tasks/2/submit",
             data={"resident_id": "1", "poll_answers": json.dumps({"q1": "Парк Урам"})},
         )
-        assert bad_poll.status_code == 201
-        assert bad_poll.json()["submission"]["status"] == "needs_revision"
-        assert bad_poll.json()["points_awarded"] == 0
+        assert bad_poll.status_code == 422
 
         good_poll = client.post(
             "/api/tasks/2/submit",
@@ -208,7 +203,7 @@ def test_full_hackathon_case2_flow():
         assert good_poll.json()["points_awarded"] == 5
         assert good_poll.json()["new_balance"] == 30
 
-        # Repeat poll -> still 30 points
+        # Repeat poll on completed one-time task -> blocked (400), balance still 30
         repeat_poll = client.post(
             "/api/tasks/2/submit",
             data={
@@ -222,9 +217,7 @@ def test_full_hackathon_case2_flow():
                 ),
             },
         )
-        assert repeat_poll.status_code == 201
-        assert repeat_poll.json()["points_awarded"] == 0
-        assert repeat_poll.json()["new_balance"] == 30
+        assert repeat_poll.status_code == 400
 
         # 5. Redeem 25 points for coffee reward -> balance becomes 5, promo & QR saved
         redeem_ok = client.post("/api/rewards/1/redeem", json={"user_id": 1})
@@ -263,7 +256,7 @@ def test_full_hackathon_case2_flow():
 
         reused_code = client.post(
             "/api/tasks/3/submit",
-            data={"resident_id": "1", "submitted_code": "KZN-RUN-101"},
+            data={"resident_id": "4", "submitted_code": "KZN-RUN-101"},
         )
         assert reused_code.json()["submission"]["status"] == "rejected"
         assert reused_code.json()["submission"]["ai_verdict"] == "code_already_used"
@@ -281,9 +274,11 @@ def test_full_hackathon_case2_flow():
         assert ai_sub.json()["submission"]["auto_processed"] is True
         assert ai_sub.json()["points_awarded"] == 15
 
-        # 8. Auto-approve safe tasks toggle for moderator
-        client.patch("/api/settings/auto-approve", json={"enabled": True})
-        auto_task = client.post(
+        # 8. Auto-approve endpoint is removed; new tasks always require manual moderation
+        removed_toggle = client.patch("/api/settings/auto-approve", json={"enabled": True})
+        assert removed_toggle.status_code == 404
+
+        new_task = client.post(
             "/api/tasks",
             json={
                 "organizer_id": 2,
@@ -303,12 +298,14 @@ def test_full_hackathon_case2_flow():
                 "verification_mode": "ai_assist",
             },
         )
-        assert auto_task.status_code == 201
-        assert auto_task.json()["status"] == "approved"
-        assert auto_task.json()["auto_moderated"] is True
+        assert new_task.status_code == 201
+        assert new_task.json()["status"] == "pending_moderation"
+        assert "auto_moderated" not in new_task.json()
 
-        # 9. Moderation stats reflect automation & caught duplicates
+        # 9. Moderation stats reflect automation & caught duplicates (without auto-approve fields)
         stats = client.get("/api/stats").json()
-        assert stats["total_submissions"] >= 9
+        assert stats["total_submissions"] >= 7
         assert stats["automation_rate_percent"] >= 50
         assert stats["duplicates_caught"] >= 2
+        assert "auto_approve_safe_tasks" not in stats
+        assert "auto_moderated_tasks" not in stats

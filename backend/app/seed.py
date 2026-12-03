@@ -61,9 +61,6 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
     )
     db.add_all([resident, organizer, moderator, resident_second])
 
-    setting = PlatformSetting(key="auto_approve_safe_tasks", value="false")
-    db.add(setting)
-
     poll_questions = [
         {
             "id": "q1",

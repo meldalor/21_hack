@@ -140,7 +140,6 @@ export interface Task {
   status: "pending_moderation" | "approved" | "rejected" | "completed";
   moderation_comment: string | null;
   ai_precheck: TaskPrecheck | null;
-  auto_moderated: boolean;
   created_at: string | null;
 }
 
@@ -244,12 +243,10 @@ export interface UserProfile {
 export interface ModerationStats {
   total_tasks: number;
   pending_tasks: number;
-  auto_moderated_tasks: number;
   total_submissions: number;
   auto_processed_submissions: number;
   automation_rate_percent: number;
   escalated_submissions: number;
   pending_organizer_submissions: number;
   duplicates_caught: number;
-  auto_approve_safe_tasks: boolean;
 }

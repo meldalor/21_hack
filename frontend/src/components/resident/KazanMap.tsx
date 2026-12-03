@@ -229,15 +229,11 @@ export function KazanMap({
         <div className="absolute bottom-3 left-3 right-3 z-20 rounded-xl border border-[var(--kzn-border)] bg-white p-3.5 shadow-[var(--kzn-shadow-l)]">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5">
-                <span className="rounded bg-[var(--kzn-green-soft)] px-2 py-0.5 text-xs font-bold text-[var(--kzn-green)]">
-                  +{formatPointsLabel(selectedPin.task.points)}
-                </span>
-              </div>
-              <h4 className="mt-1 truncate text-sm font-bold text-[var(--kzn-navy)]">
+              <h2 className="line-clamp-2 text-base font-semibold leading-tight text-[var(--kzn-navy)] sm:text-lg">
                 {selectedPin.task.title}
-              </h4>
-              <p className="mt-0.5 truncate text-xs text-[var(--kzn-muted)]">{selectedPin.label}</p>
+              </h2>
+              <p className="mt-1.5 line-clamp-2 text-xs text-slate-600">{selectedPin.label}</p>
+              <p className="mt-1 text-xs font-semibold text-emerald-800">+{formatPointsLabel(selectedPin.task.points)}</p>
             </div>
             <button
               type="button"

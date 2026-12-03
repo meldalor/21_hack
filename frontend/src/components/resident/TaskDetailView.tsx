@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Clock,
-  MapPin,
   Timer,
   Camera,
   Users,
@@ -20,14 +18,18 @@ import { api } from "../../api/client";
 import type { ParticipationItem, Task } from "../../types";
 import {
   formatDurationHuman,
-  formatKazanDateTime,
   formatLocationSummary,
   formatPointsLabel,
   formatReportAcceptHuman,
   formatStartTimeHuman,
   formatVerificationMode,
 } from "../../utils/taskFormat";
-import { AgentTraceBox } from "../AgentTraceBox";
+import {
+  MIN_OFFLINE_CODE_LENGTH,
+  MIN_REPORT_LENGTH,
+  validatePhotoFile,
+  validateReportText,
+} from "../../utils/validation";
 import { KazanMap } from "./KazanMap";
 
 interface Props {
@@ -67,15 +69,21 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
   const [showSubmitForm, setShowSubmitForm] = useState(false);
 
   const [reportText, setReportText] = useState("");
+  const [reportError, setReportError] = useState<string | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [pollAnswers, setPollAnswers] = useState<Record<string, string>>({});
+  const [pollError, setPollError] = useState<string | null>(null);
   const [offlineCode, setOfflineCode] = useState("");
+  const [codeError, setCodeError] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "warn" | "err"; text: string } | null>(null);
 
   const formSectionRef = useRef<HTMLDivElement>(null);
+  const reportInputRef = useRef<HTMLTextAreaElement>(null);
+  const revisionNoticeRef = useRef<HTMLDivElement>(null);
+  const scrollToRevisionRef = useRef(false);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -106,11 +114,23 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
     setShowSubmitForm(false);
     setFeedback(null);
     setReportText("");
+    setReportError(null);
     setPhotoFile(null);
+    setPhotoError(null);
+    scrollToRevisionRef.current = false;
     setPollAnswers({});
+    setPollError(null);
     setOfflineCode("");
+    setCodeError(null);
     loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (!loading && scrollToRevisionRef.current) {
+      scrollToRevisionRef.current = false;
+      revisionNoticeRef.current?.scrollIntoView({ block: "end" });
+    }
+  }, [loading]);
 
   const handleStartTask = async () => {
     if (!task) return;
@@ -136,24 +156,51 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
   };
 
   const handleSubmit = async () => {
-    if (!task) return;
+    if (!task || busy) return;
     setFeedback(null);
+    setReportError(null);
     setPhotoError(null);
+    setPollError(null);
+    setCodeError(null);
+    const cleanReport = reportText.trim();
 
-    if (
-      task.requires_photo &&
-      (task.verification_mode === "manual" || task.verification_mode === "ai_assist") &&
-      !photoFile
-    ) {
-      setPhotoError("Для этого задания обязательно приложить фотографию.");
-      return;
+    if (task.verification_mode === "poll") {
+      const missingCount = task.poll_questions.filter((q) => !(pollAnswers[q.id] ?? "").trim()).length;
+      if (missingCount > 0) {
+        setPollError(`Ответьте на все вопросы опроса (осталось: ${missingCount}).`);
+        return;
+      }
+    } else if (task.verification_mode === "code") {
+      if (offlineCode.trim().length < MIN_OFFLINE_CODE_LENGTH) {
+        setCodeError(`Введите одноразовый код от координатора (минимум ${MIN_OFFLINE_CODE_LENGTH} символа).`);
+        return;
+      }
+    } else {
+      let hasError = false;
+      const textErr = validateReportText(cleanReport);
+      if (textErr) {
+        setReportError(textErr);
+        reportInputRef.current?.focus();
+        hasError = true;
+      }
+      if (task.requires_photo && !photoFile) {
+        setPhotoError("Для этого задания обязательно приложить фотографию.");
+        hasError = true;
+      } else if (photoFile) {
+        const fileErr = validatePhotoFile(photoFile);
+        if (fileErr) {
+          setPhotoError(fileErr);
+          hasError = true;
+        }
+      }
+      if (hasError) return;
     }
 
     setBusy(true);
     try {
       const res = await api.submitTask(task.id, {
         residentId: 1,
-        reportText,
+        reportText: cleanReport,
         pollAnswers: task.verification_mode === "poll" ? pollAnswers : undefined,
         submittedCode: task.verification_mode === "code" ? offlineCode : undefined,
         photo: photoFile,
@@ -172,6 +219,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
         );
         setShowSubmitForm(false);
       } else if (sub.status === "needs_revision" || sub.status === "rejected") {
+        scrollToRevisionRef.current = sub.status === "needs_revision";
         setFeedback(null);
       } else {
         setFeedback(null);
@@ -257,16 +305,6 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-[var(--kzn-muted)] sm:text-sm">
-          <span className="inline-flex items-center gap-1.5 text-[var(--kzn-navy)]">
-            <MapPin className="h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />
-            <span>{formatLocationSummary(task)}</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 text-[var(--kzn-navy)]">
-            <Clock className="h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />
-            <span>Срок: до {formatKazanDateTime(task.report_deadline_at)} (Казань, UTC+3)</span>
-          </span>
-        </div>
       </section>
 
       {/* Feedback */}
@@ -286,23 +324,6 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
       )}
 
       {/* Participation outcome / review status card */}
-      {participation && effStatus === "approved" && (
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 space-y-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-emerald-900">
-            <CheckCircle2 className="h-5 w-5 text-[var(--kzn-green)]" />
-            <span>
-              Задание выполнено
-              {participation.points_awarded > 0
-                ? ` · Начислено +${formatPointsLabel(participation.points_awarded)}`
-                : ""}
-            </span>
-          </div>
-          {latestSub?.reviewer_comment && (
-            <p className="text-xs text-emerald-900/90">{latestSub.reviewer_comment}</p>
-          )}
-        </div>
-      )}
-
       {participation && effStatus === "rejected" && (
         <div className="rounded-2xl border border-orange-200 bg-[#FFF4EF] p-4 space-y-1.5">
           <div className="text-sm font-bold text-[#9A3412]">Участие отклонено</div>
@@ -317,13 +338,6 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
           {task.status === "completed"
             ? "Задание завершено организатором — приём отчётов закрыт."
             : "Приём отчётов завершён — срок отправки подтверждения истёк."}
-        </div>
-      )}
-
-      {participation && effStatus === "needs_revision" && latestSub?.reviewer_comment && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-1.5">
-          <div className="text-sm font-bold text-amber-950">Отчёт возвращён на доработку</div>
-          <p className="text-xs text-amber-900">{latestSub.reviewer_comment}</p>
         </div>
       )}
 
@@ -345,13 +359,11 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
               className="max-h-56 rounded-xl border border-[var(--kzn-border)] object-cover"
             />
           )}
-          <AgentTraceBox
-            title="Статус автоматической проверки"
-            summary={latestSub.ai_summary}
-            verdict={latestSub.ai_verdict}
-            confidence={latestSub.ai_confidence}
-            trace={latestSub.ai_trace}
-          />
+          <p className="text-xs text-[var(--kzn-muted)]">
+            {effStatus === "escalated_moderator"
+              ? "Отчёт передан на дополнительную проверку модератору."
+              : "Отчёт отправлен и находится на проверке у организатора."}
+          </p>
         </section>
       )}
 
@@ -575,6 +587,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                           checked={pollAnswers[q.id] === opt}
                           onChange={() => {
                             setFeedback(null);
+                            setPollError(null);
                             setPollAnswers((prev) => ({ ...prev, [q.id]: opt }));
                           }}
                           className="accent-[var(--kzn-blue)]"
@@ -585,6 +598,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                   </div>
                 </div>
               ))}
+              {pollError && <p className="text-xs font-medium text-[var(--kzn-danger)]">{pollError}</p>}
             </div>
           )}
 
@@ -599,30 +613,58 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                 value={offlineCode}
                 onChange={(e) => {
                   setFeedback(null);
+                  setCodeError(null);
                   setOfflineCode(e.target.value);
                 }}
                 placeholder="Например: KZN-RUN-101"
-                className="w-full rounded-lg border border-[var(--kzn-border)] bg-white px-3 py-2.5 text-sm uppercase focus:border-[var(--kzn-blue)] focus:outline-none"
+                className={`w-full rounded-lg border bg-white px-3 py-2.5 text-sm uppercase focus:outline-none ${
+                  codeError ? "border-[var(--kzn-danger)]" : "border-[var(--kzn-border)] focus:border-[var(--kzn-blue)]"
+                }`}
               />
+              {codeError && <p className="mt-1 text-xs font-medium text-[var(--kzn-danger)]">{codeError}</p>}
             </div>
           )}
 
           {(task.verification_mode === "manual" || task.verification_mode === "ai_assist") && (
             <>
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[var(--kzn-navy)]">
-                  Текст отчёта о выполнении
-                </label>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label htmlFor="report-text" className="text-xs font-semibold text-[var(--kzn-navy)]">
+                    Текст отчёта о выполнении
+                  </label>
+                  <span
+                    className={`text-xs font-medium ${
+                      reportText.trim().replace(/\s+/g, " ").length >= MIN_REPORT_LENGTH
+                        ? "text-[var(--kzn-green)]"
+                        : "text-[var(--kzn-muted)]"
+                    }`}
+                  >
+                    {reportText.trim().replace(/\s+/g, " ").length} / {MIN_REPORT_LENGTH} мин.
+                  </span>
+                </div>
                 <textarea
+                  id="report-text"
+                  ref={reportInputRef}
+                  aria-required="true"
+                  aria-invalid={Boolean(reportError)}
+                  aria-describedby={reportError ? "report-text-error" : undefined}
                   rows={4}
                   value={reportText}
                   onChange={(e) => {
                     setFeedback(null);
+                    setReportError(null);
                     setReportText(e.target.value);
                   }}
-                  placeholder="Опишите результат выполнения по критериям задания (от 20 символов)"
-                  className="w-full rounded-lg border border-[var(--kzn-border)] bg-white p-3 text-sm focus:border-[var(--kzn-blue)] focus:outline-none"
+                  placeholder={`Опишите результат выполнения по критериям задания (от ${MIN_REPORT_LENGTH} символов)`}
+                  className={`w-full rounded-lg border bg-white p-3 text-sm focus:outline-none ${
+                    reportError
+                      ? "border-[var(--kzn-danger)]"
+                      : "border-[var(--kzn-border)] focus:border-[var(--kzn-blue)]"
+                  }`}
                 />
+                {reportError && (
+                  <p id="report-text-error" role="alert" className="mt-1 text-xs font-medium text-[var(--kzn-danger)]">{reportError}</p>
+                )}
               </div>
 
               <div>
@@ -639,7 +681,16 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                   type="file"
                   accept="image/*"
                   onChange={(e) => {
-                    setPhotoFile(e.target.files?.[0] ?? null);
+                    const file = e.target.files?.[0] ?? null;
+                    if (file) {
+                      const err = validatePhotoFile(file);
+                      if (err) {
+                        setPhotoFile(null);
+                        setPhotoError(err);
+                        return;
+                      }
+                    }
+                    setPhotoFile(file);
                     setPhotoError(null);
                   }}
                   className="block w-full text-xs text-[var(--kzn-muted)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--kzn-secondary-bg)] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[var(--kzn-navy)] hover:file:bg-[var(--kzn-secondary-hover)]"
@@ -694,6 +745,12 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
               </button>
             )}
           </div>
+        </div>
+      )}
+      {effStatus === "needs_revision" && (
+        <div ref={revisionNoticeRef} role="status" className="space-y-1.5 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+          <div className="text-sm font-bold text-amber-950">Отчёт возвращён на доработку</div>
+          {latestSub?.reviewer_comment && <p className="text-xs text-amber-900">{latestSub.reviewer_comment}</p>}
         </div>
       )}
     </div>

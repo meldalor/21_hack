@@ -1,13 +1,14 @@
 import { QRCodeSVG } from "qrcode.react";
-import { Award, History } from "lucide-react";
+import { Award, History, ChevronRight } from "lucide-react";
 import type { UserProfile } from "../../types";
 import { formatKazanDateTime, formatPointsLabel } from "../../utils/taskFormat";
 
 interface Props {
   profile: UserProfile | null;
+  onOpenTask: (taskId: number) => void;
 }
 
-export function RewardsView({ profile }: Props) {
+export function RewardsView({ profile, onOpenTask }: Props) {
   const balance = profile?.user.points_balance ?? 0;
   const transactions = profile?.transactions ?? [];
   const receivedRewards = profile?.rewards ?? [];
@@ -45,27 +46,63 @@ export function RewardsView({ profile }: Props) {
           </div>
         ) : (
           <ul className="divide-y divide-slate-100">
-            {transactions.map((tx) => (
-              <li key={tx.id} className="flex items-start justify-between gap-3 py-3 text-sm">
-                <div className="min-w-0">
-                  <div className="break-words font-medium text-[var(--kzn-navy)]">{tx.reason}</div>
-                  {tx.created_at && (
-                    <div className="mt-0.5 text-xs text-[var(--kzn-muted)]">
-                      {formatKazanDateTime(tx.created_at)}
+            {transactions.map((tx) => {
+              const clickable = tx.task_id !== null;
+              return (
+                <li key={tx.id} className="py-1.5">
+                  {clickable ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTask(tx.task_id!)}
+                      className="group -mx-2 flex w-[calc(100%+1rem)] cursor-pointer items-center justify-between gap-3 rounded-xl px-2 py-2 text-left text-sm transition hover:bg-[var(--kzn-cell-hover)]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="break-words font-medium text-[var(--kzn-navy)] group-hover:text-[var(--kzn-blue)]">
+                          {tx.reason}
+                        </div>
+                        {tx.created_at && (
+                          <div className="mt-0.5 text-xs text-[var(--kzn-muted)]">
+                            {formatKazanDateTime(tx.created_at)}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span
+                          className={`rounded px-2 py-0.5 text-sm font-bold ${
+                            tx.delta > 0
+                              ? "bg-[var(--kzn-green-soft)] text-[var(--kzn-green)]"
+                              : "bg-[#FFF4EF] text-[var(--kzn-danger)]"
+                          }`}
+                        >
+                          {tx.delta > 0 ? `+${tx.delta}` : tx.delta}
+                        </span>
+                        <ChevronRight className="h-4 w-4 text-[var(--kzn-muted)] transition group-hover:translate-x-0.5 group-hover:text-[var(--kzn-blue)]" />
+                      </div>
+                    </button>
+                  ) : (
+                    <div className="flex items-start justify-between gap-3 py-1.5 text-sm">
+                      <div className="min-w-0">
+                        <div className="break-words font-medium text-[var(--kzn-navy)]">{tx.reason}</div>
+                        {tx.created_at && (
+                          <div className="mt-0.5 text-xs text-[var(--kzn-muted)]">
+                            {formatKazanDateTime(tx.created_at)}
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded px-2 py-0.5 text-sm font-bold ${
+                          tx.delta > 0
+                            ? "bg-[var(--kzn-green-soft)] text-[var(--kzn-green)]"
+                            : "bg-[#FFF4EF] text-[var(--kzn-danger)]"
+                        }`}
+                      >
+                        {tx.delta > 0 ? `+${tx.delta}` : tx.delta}
+                      </span>
                     </div>
                   )}
-                </div>
-                <span
-                  className={`shrink-0 rounded px-2 py-0.5 text-sm font-bold ${
-                    tx.delta > 0
-                      ? "bg-[var(--kzn-green-soft)] text-[var(--kzn-green)]"
-                      : "bg-[#FFF4EF] text-[var(--kzn-danger)]"
-                  }`}
-                >
-                  {tx.delta > 0 ? `+${tx.delta}` : tx.delta}
-                </span>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
