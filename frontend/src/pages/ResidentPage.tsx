@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Compass, ClipboardCheck, Award } from "lucide-react";
+import { Compass, ClipboardCheck, Award, ShoppingBag } from "lucide-react";
 import { api } from "../api/client";
 import type { ParticipationsResponse, Task, UserProfile } from "../types";
 import { catalogPath, myTasksPath, returnToPage, type ResidentRoute } from "../navigation";
 import { CatalogView } from "../components/resident/CatalogView";
 import { MyTasksView } from "../components/resident/MyTasksView";
 import { RewardsView } from "../components/resident/RewardsView";
+import { ShopView } from "../components/resident/ShopView";
 import { TaskDetailView } from "../components/resident/TaskDetailView";
 
 interface Props {
@@ -35,8 +36,8 @@ export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load, refreshTick]);
+    if (subpage !== "shop") load();
+  }, [load, refreshTick, subpage]);
 
   useLayoutEffect(() => {
     if (restoredCatalogScroll.current || !catalogListRef.current || tasks.length === 0) return;
@@ -68,6 +69,7 @@ export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
     catalog: { path: catalogPath(catalogFilter), label: "Назад к заданиям" },
     my_tasks: { path: myTasksPath(myTasksTab), label: "Назад к моим заданиям" },
     rewards: { path: "/rewards", label: "Назад к наградам" },
+    shop: { path: "/shop", label: "Назад в магазин" },
   };
   const myTasksActiveCount =
     (participations?.counts.in_progress ?? 0) + (participations?.counts.in_review ?? 0);
@@ -77,7 +79,7 @@ export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
       {/* Shared Resident Navigation: Задания | Мои задания | Награды */}
       <nav
         aria-label="Навигация кабинета жителя"
-        className="grid grid-cols-3 gap-1.5 rounded-2xl border border-[var(--kzn-border)] bg-[var(--kzn-surface)] p-1.5 shadow-[var(--kzn-shadow-m)] sm:gap-2"
+        className="grid grid-cols-4 gap-1.5 rounded-2xl border border-[var(--kzn-border)] bg-[var(--kzn-surface)] p-1.5 shadow-[var(--kzn-shadow-m)] sm:gap-2"
       >
         <a
           href="/tasks"
@@ -102,10 +104,10 @@ export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
           }`}
         >
           <ClipboardCheck aria-hidden="true" className="hidden h-4 w-4 shrink-0 sm:block" />
-          <span>Мои задания</span>
+          <span className="text-center">Мои задания</span>
           {myTasksActiveCount > 0 && (
             <span
-              className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
+              className={`rounded px-1.5 py-0.5 text-[11px] font-bold max-[389px]:sr-only ${
                 subpage === "my_tasks" && selectedTaskId === null
                   ? "bg-white/20 text-white"
                   : "bg-[var(--kzn-secondary-bg)] text-[var(--kzn-navy)]"
@@ -127,6 +129,19 @@ export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
         >
           <Award aria-hidden="true" className="hidden h-4 w-4 shrink-0 sm:block" />
           <span>Награды</span>
+        </a>
+
+        <a
+          href="/shop"
+          aria-current={subpage === "shop" ? "page" : undefined}
+          className={`flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-1 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+            subpage === "shop"
+              ? "bg-[var(--kzn-blue)] text-white"
+              : "text-[var(--kzn-navy)] hover:bg-[var(--kzn-cell-hover)]"
+          }`}
+        >
+          <ShoppingBag aria-hidden="true" className="hidden h-4 w-4 shrink-0 sm:block" />
+          <span>Магазин</span>
         </a>
       </nav>
 
@@ -159,6 +174,8 @@ export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
           }}
           onGoToCatalog={() => window.location.assign("/tasks")}
         />
+      ) : subpage === "shop" ? (
+        <ShopView refreshTick={refreshTick} />
       ) : (
         <RewardsView profile={profile} onOpenTask={(taskId) => window.location.assign(`/rewards/${taskId}`)} />
       )}

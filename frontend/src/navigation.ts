@@ -4,7 +4,7 @@ export type CatalogFilter = "all" | "address" | "multi" | "online";
 
 export type ResidentRoute = {
   role: "resident";
-  view: "catalog" | "my_tasks" | "rewards";
+  view: "catalog" | "my_tasks" | "rewards" | "shop";
   taskId: number | null;
   filter: CatalogFilter;
   bucket: ParticipationBucket;
@@ -28,7 +28,7 @@ export function readRoute({ pathname, search }: Location): AppRoute {
   const path = pathname.replace(/\/+$/, "") || "/";
   const query = new URLSearchParams(search);
   const resident = /^\/(tasks|my-tasks|rewards)(?:\/([1-9]\d*))?$/.exec(path);
-  if (path === "/" || resident) {
+  if (path === "/" || path === "/shop" || resident) {
     const filter = query.get("format");
     const bucket = query.get("status");
     const taskId = readId(resident?.[2]);
@@ -36,7 +36,7 @@ export function readRoute({ pathname, search }: Location): AppRoute {
 
     return {
       role: "resident",
-      view: resident?.[1] === "rewards" ? "rewards" : resident?.[1] === "my-tasks" ? "my_tasks" : "catalog",
+      view: path === "/shop" ? "shop" : resident?.[1] === "rewards" ? "rewards" : resident?.[1] === "my-tasks" ? "my_tasks" : "catalog",
       taskId,
       filter: filter === "address" || filter === "multi" || filter === "online" ? filter : "all",
       bucket: bucket === "in_review" || bucket === "archive" ? bucket : "in_progress",

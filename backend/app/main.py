@@ -708,7 +708,10 @@ def award_points_idempotent(db: Session, user_id: int, task: Task) -> tuple[bool
                 reason=f"Выполнение задания «{task.title}»",
             )
             db.add(tx)
-            user.points_balance += task.points
+            db.query(User).filter(User.id == user_id).update(
+                {User.points_balance: User.points_balance + task.points},
+                synchronize_session=False,
+            )
             db.flush()
     except IntegrityError:
         db.refresh(user)
@@ -1364,19 +1367,28 @@ def redeem_reward(reward_id: int, payload: RedeemRequest, db: Session = Depends(
     reward = db.query(Reward).filter(Reward.id == reward_id).first()
     if not reward:
         raise HTTPException(status_code=404, detail="Награда не найдена")
-    if reward.stock <= 0:
+    reserved = (
+        db.query(Reward)
+        .filter(Reward.id == reward_id, Reward.stock > 0)
+        .update({Reward.stock: Reward.stock - 1}, synchronize_session=False)
+    )
+    if not reserved:
         raise HTTPException(status_code=400, detail="Награда закончилась, списание баллов не выполнено.")
-    if user.points_balance < reward.cost_points:
+    debited = (
+        db.query(User)
+        .filter(User.id == user.id, User.points_balance >= reward.cost_points)
+        .update({User.points_balance: User.points_balance - reward.cost_points}, synchronize_session=False)
+    )
+    if not debited:
+        db.rollback()
         raise HTTPException(
             status_code=400,
             detail=f"Недостаточно баллов: нужно {reward.cost_points}, доступно {user.points_balance}.",
         )
 
-    promo_code = f"{reward.promo_prefix}-{secrets.token_hex(2).upper()}"
+    promo_code = f"{reward.promo_prefix}-{secrets.token_hex(5).upper()}"
     qr_payload = f"MYKZN:REWARD:{reward.id}:{promo_code}:USER:{user.id}"
 
-    user.points_balance -= reward.cost_points
-    reward.stock -= 1
     db.add(
         PointTransaction(
             user_id=user.id,

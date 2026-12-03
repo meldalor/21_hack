@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 # Use an isolated temporary SQLite database and offline fallback for fast deterministic tests
 _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -309,3 +310,36 @@ def test_full_hackathon_case2_flow():
         assert stats["duplicates_caught"] >= 2
         assert "auto_approve_safe_tasks" not in stats
         assert "auto_moderated_tasks" not in stats
+
+
+def test_shop_debits_the_balance_and_stock_for_only_one_affordable_order():
+    with TestClient(app) as client:
+        assert client.post("/api/demo/reset").status_code == 200
+        postcard = next(reward for reward in client.get("/api/rewards").json() if reward["category"] == "postcard")
+        poll = client.post(
+            "/api/tasks/2/submit",
+            data={
+                "resident_id": "1",
+                "poll_answers": json.dumps({"q1": "Парк Урам", "q2": "Велодорожки и парковки", "q3": "5 — отлично"}),
+            },
+        )
+        assert poll.status_code == 201
+        assert poll.json()["new_balance"] == postcard["cost_points"] == 5
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [
+                pool.submit(client.post, f"/api/rewards/{postcard['id']}/redeem", json={"user_id": 1})
+                for _ in range(2)
+            ]
+            responses = [request.result() for request in requests]
+
+        assert sorted(response.status_code for response in responses) == [200, 400]
+        receipt = next(response.json() for response in responses if response.status_code == 200)
+        assert receipt["new_balance"] == 0
+        assert receipt["remaining_stock"] == postcard["stock"] - 1
+        assert receipt["user_reward"]["promo_code"].startswith("KZN-POSTCARD-")
+
+        profile = client.get("/api/users/1/profile").json()
+        assert profile["user"]["points_balance"] == 0
+        assert len(profile["rewards"]) == 1
+        assert profile["rewards"][0]["qr_payload"] == receipt["user_reward"]["qr_payload"]

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { Award, History, ChevronRight } from "lucide-react";
 import type { UserProfile } from "../../types";
@@ -12,6 +13,12 @@ export function RewardsView({ profile, onOpenTask }: Props) {
   const balance = profile?.user.points_balance ?? 0;
   const transactions = profile?.transactions ?? [];
   const receivedRewards = profile?.rewards ?? [];
+
+  useEffect(() => {
+    if (receivedRewards.length && window.location.hash === "#received-rewards") {
+      document.getElementById("received-rewards")?.scrollIntoView();
+    }
+  }, [receivedRewards.length]);
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -109,7 +116,7 @@ export function RewardsView({ profile, onOpenTask }: Props) {
 
       {/* Previously received rewards (read-only list, shown only if resident has any) */}
       {receivedRewards.length > 0 && (
-        <section className="space-y-3">
+        <section id="received-rewards" className="scroll-mt-44 space-y-3 lg:scroll-mt-20">
           <h2 className="flex items-center gap-2 text-base font-semibold text-[var(--kzn-navy)]">
             <Award className="h-5 w-5 text-[var(--kzn-green)]" />
             <span>Полученные награды ({receivedRewards.length})</span>

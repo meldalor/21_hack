@@ -93,7 +93,7 @@ export default function App() {
     <div className="min-h-screen bg-[var(--kzn-bg)] text-[var(--kzn-text)]">
       <header className="sticky top-0 z-30 border-b border-slate-800/40 bg-[var(--kzn-navy)] text-white shadow-sm">
         <div className="mx-auto grid max-w-[90rem] grid-cols-2 items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-8 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:px-12">
-          <div className="text-lg leading-tight font-bold tracking-tight sm:text-xl xl:text-2xl">Город говорит спасибо</div>
+          <div className="text-xl leading-tight font-bold tracking-tight sm:text-2xl xl:text-3xl">Город говорит спасибо</div>
 
           <div className="col-span-2 flex min-w-0 justify-center lg:col-span-1">
             <nav aria-label="Роли" className="relative flex max-w-full rounded-xl bg-white/10 p-1">
@@ -195,7 +195,7 @@ export default function App() {
             </button>
             <div className="min-w-0 text-right">
               <div className="text-xs font-semibold sm:text-sm">{accountName || "Демо-прототип"}</div>
-              {currentUser?.department && (
+              {role === "resident" && currentUser?.department && (
                 <div className="hidden truncate text-xs text-slate-300 lg:block" title={currentUser.department}>
                   {currentUser.department}
                 </div>

@@ -14,6 +14,55 @@ from app.models import (
 from app.seed_organizers import seed_organizer_examples
 
 
+_SHOPPER_DESCRIPTION = "Многоразовая сумка с городской символикой."
+
+
+def _seed_shop_rewards(db: Session) -> None:
+    offers = [
+        Reward(
+            title="Открытка «Казань»",
+            partner_name="Городская сувенирная лавка",
+            description="Печатная открытка с видом на Кремль и набережную.",
+            cost_points=5,
+            stock=20,
+            promo_prefix="KZN-POSTCARD",
+            category="postcard",
+        ),
+        Reward(
+            title="Значок «Силуэт Казани»",
+            partner_name="Городская сувенирная лавка",
+            description="Металлический значок на рюкзак или куртку.",
+            cost_points=15,
+            stock=12,
+            promo_prefix="KZN-PIN",
+            category="badge",
+        ),
+        Reward(
+            title="Блокнот «Казанские улицы»",
+            partner_name="Городская сувенирная лавка",
+            description="Небольшой блокнот в точку с иллюстрацией Казани на обложке.",
+            cost_points=30,
+            stock=8,
+            promo_prefix="KZN-NOTEBOOK",
+            category="stationery",
+        ),
+        Reward(
+            title="Термокружка «Казань»",
+            partner_name="Городская сувенирная лавка",
+            description="Термокружка на 350 мл с крышкой для прогулок по городу.",
+            cost_points=60,
+            stock=4,
+            promo_prefix="KZN-THERMO",
+            category="drinkware",
+        ),
+    ]
+    existing = {reward.promo_prefix: reward for reward in db.query(Reward).all()}
+    shopper = existing.get("KZN-MERCH")
+    if shopper and shopper.description == "Эко-шоппер с городской символикой. Временно закончился (для проверки отказа при stock = 0).":
+        shopper.description = _SHOPPER_DESCRIPTION
+    db.add_all(offer for offer in offers if offer.promo_prefix not in existing)
+
+
 def seed_database(db: Session, force_reset: bool = False) -> None:
     if force_reset:
         db.query(UserReward).delete()
@@ -28,6 +77,7 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
 
     if db.query(User).count() > 0:
         seed_organizer_examples(db)
+        _seed_shop_rewards(db)
         db.commit()
         return
 
@@ -396,7 +446,7 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
             id=3,
             title="Лимитированный шоппер «Моя Казань»",
             partner_name="Мэрия Казани · Сувенирный фонд",
-            description="Эко-шоппер с городской символикой. Временно закончился (для проверки отказа при stock = 0).",
+            description=_SHOPPER_DESCRIPTION,
             cost_points=10,
             stock=0,
             promo_prefix="KZN-MERCH",
@@ -405,4 +455,5 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
     ]
     db.add_all(rewards)
     seed_organizer_examples(db)
+    _seed_shop_rewards(db)
     db.commit()

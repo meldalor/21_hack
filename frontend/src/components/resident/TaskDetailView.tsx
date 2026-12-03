@@ -296,6 +296,10 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
             <h1 className="break-words text-xl font-semibold leading-snug text-[var(--kzn-navy)] sm:text-2xl">
               {task.title}
             </h1>
+            <dl className="flex flex-wrap gap-x-2 gap-y-0.5 text-sm text-slate-600">
+              <dt>Организатор</dt>
+              <dd className="min-w-0 break-words font-medium text-[var(--kzn-navy)]">{task.organizer_name}</dd>
+            </dl>
           </div>
 
           <div className="shrink-0 rounded-xl bg-[var(--kzn-green-soft)] px-3.5 py-2 text-right">
