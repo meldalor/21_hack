@@ -18,7 +18,13 @@ interface Catalog {
   balance: number;
 }
 
-export function ShopView({ refreshTick }: { refreshTick: number }) {
+interface Props {
+  residentId: number;
+  refreshTick: number;
+  onDataChange: () => void;
+}
+
+export function ShopView({ residentId, refreshTick, onDataChange }: Props) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [reload, setReload] = useState(0);
@@ -34,7 +40,7 @@ export function ShopView({ refreshTick }: { refreshTick: number }) {
   useEffect(() => {
     let active = true;
     setLoadError(false);
-    Promise.all([api.getRewards(), api.getProfile(1)])
+    Promise.all([api.getRewards(), api.getProfile(residentId)])
       .then(([rewards, profile]) => {
         if (active) setCatalog({ rewards, balance: profile.user.points_balance });
       })
@@ -42,7 +48,7 @@ export function ShopView({ refreshTick }: { refreshTick: number }) {
         if (active) setLoadError(true);
       });
     return () => { active = false; };
-  }, [refreshTick, reload]);
+  }, [residentId, refreshTick, reload]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -56,7 +62,7 @@ export function ShopView({ refreshTick }: { refreshTick: number }) {
     setBusy(true);
     setPurchaseError(null);
     try {
-      const { user_reward, new_balance, remaining_stock } = await api.redeemReward(selected.id, 1);
+      const { user_reward, new_balance, remaining_stock } = await api.redeemReward(selected.id, residentId);
       setCatalog((current) => current && {
         balance: new_balance,
         rewards: current.rewards.map((reward) =>
@@ -65,6 +71,7 @@ export function ShopView({ refreshTick }: { refreshTick: number }) {
       });
       setReceipt(user_reward);
       setSelectedId(null);
+      onDataChange();
     } catch (error) {
       setPurchaseError(error instanceof Error ? error.message : "Не удалось обменять баллы.");
       setReload((count) => count + 1);

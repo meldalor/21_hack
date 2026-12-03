@@ -11,11 +11,12 @@ import { TaskDetailView } from "../components/resident/TaskDetailView";
 
 interface Props {
   route: ResidentRoute;
+  residentId: number;
   refreshTick: number;
   onDataChange: () => void;
 }
 
-export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
+export function ResidentPage({ route, residentId, refreshTick, onDataChange }: Props) {
   const { view: subpage, taskId: selectedTaskId, filter: catalogFilter, bucket: myTasksTab } = route;
   const catalogListRef = useRef<HTMLElement>(null);
   const restoredCatalogScroll = useRef(false);
@@ -26,14 +27,14 @@ export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
 
   const load = useCallback(async () => {
     const [t, p, prof] = await Promise.all([
-      api.getTasks("resident", undefined, undefined, 1),
-      api.getParticipations(1),
-      api.getProfile(1),
+      api.getTasks("resident", undefined, undefined, residentId),
+      api.getParticipations(residentId),
+      api.getProfile(residentId),
     ]);
     setTasks(t);
     setParticipations(p);
     setProfile(prof);
-  }, []);
+  }, [residentId]);
 
   useEffect(() => {
     if (subpage !== "shop") load();
@@ -41,20 +42,23 @@ export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
 
   useLayoutEffect(() => {
     if (restoredCatalogScroll.current || !catalogListRef.current || tasks.length === 0) return;
-    catalogListRef.current.scrollTop = window.history.state?.catalogScrollTop ?? 0;
+    if (window.history.state?.catalogResidentId === residentId) {
+      catalogListRef.current.scrollTop = window.history.state.catalogScrollTop;
+    }
     restoredCatalogScroll.current = true;
-  }, [tasks.length]);
+  }, [residentId, tasks.length]);
 
   useEffect(() => {
     const list = catalogListRef.current;
     if (!list) return;
     const saveScroll = () => window.history.replaceState({
       ...window.history.state,
+      catalogResidentId: residentId,
       catalogScrollTop: list.scrollTop,
     }, "");
     window.addEventListener("pagehide", saveScroll);
     return () => window.removeEventListener("pagehide", saveScroll);
-  }, []);
+  }, [residentId]);
 
   const participationMap = useMemo(() => {
     const map: Record<number, string> = {};
@@ -151,6 +155,7 @@ export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
           taskId={selectedTaskId}
           backLabel={detailReturn[subpage].label}
           onBack={() => returnToPage(detailReturn[subpage].path)}
+          residentId={residentId}
           onDataChange={() => {
             load();
             onDataChange();
@@ -175,7 +180,7 @@ export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
           onGoToCatalog={() => window.location.assign("/tasks")}
         />
       ) : subpage === "shop" ? (
-        <ShopView refreshTick={refreshTick} />
+        <ShopView residentId={residentId} refreshTick={refreshTick} onDataChange={onDataChange} />
       ) : (
         <RewardsView profile={profile} onOpenTask={(taskId) => window.location.assign(`/rewards/${taskId}`)} />
       )}

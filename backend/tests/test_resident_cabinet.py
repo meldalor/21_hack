@@ -13,9 +13,10 @@ from app.main import app  # noqa: E402
 from app.models import Task  # noqa: E402
 
 
-def test_resident_participation_lifecycle_and_idempotency():
+def test_resident_participation_lifecycle_and_idempotency(manual_park_task):
     with TestClient(app) as client:
         client.post("/api/demo/reset")
+        manual_park_task()
 
         # Pending task 3 is hidden from catalog and cannot be started
         catalog = client.get("/api/tasks", params={"role": "resident"}).json()
@@ -25,10 +26,10 @@ def test_resident_participation_lifecycle_and_idempotency():
         # Coordinates present for address & multi-point tasks, empty for online
         subbotnik = next(t for t in catalog if t["id"] == 1)
         online_poll = next(t for t in catalog if t["id"] == 2)
-        metro = next(t for t in catalog if t["id"] == 5)
+        multi_point = next(t for t in catalog if t["location_type"] == "multi" and t["coordinates"])
         assert len(subbotnik["coordinates"]) == 1
         assert online_poll["coordinates"] == []
-        assert len(metro["coordinates"]) == 2
+        assert len(multi_point["coordinates"]) == 2
 
         # A blank report is a form error and must not start participation or create a submission.
         empty_report = client.post("/api/tasks/1/submit", data={"resident_id": "1", "report_text": "   "})
@@ -100,9 +101,10 @@ def test_resident_participation_lifecycle_and_idempotency():
         assert parts_arch["archive"][0]["points_awarded"] == 25
 
 
-def test_deadline_rules_submitted_stays_in_review_and_unsubmitted_expires():
+def test_deadline_rules_submitted_stays_in_review_and_unsubmitted_expires(manual_park_task):
     with TestClient(app) as client:
         client.post("/api/demo/reset")
+        manual_park_task()
 
         # Resident 1 starts task 1 and submits on time; Resident 4 starts task 1 and does NOT submit
         client.post("/api/tasks/1/start", json={"resident_id": 1})
@@ -157,3 +159,19 @@ def test_in_progress_sorted_by_nearest_deadline():
         p = client.get("/api/participations", params={"resident_id": 1}).json()
         ordered_ids = [item["task_id"] for item in p["in_progress"]]
         assert ordered_ids == [1, 2, 4]
+
+
+def test_demo_residents_have_distinct_balances():
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+
+        residents = [user for user in client.get("/api/users").json() if user["role"] == "resident"]
+
+        assert {resident["name"] for resident in residents} == {
+            "Айрат Сафин",
+            "Динара Валиева",
+            "Мария Кузнецова",
+            "Рустам Гарифуллин",
+        }
+        balances = [resident["points_balance"] for resident in residents]
+        assert len(balances) == len(set(balances))
