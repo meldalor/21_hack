@@ -1,6 +1,7 @@
 import json
 from sqlalchemy.orm import Session
 
+from app.addresses import KAZAN_DEMO_ADDRESSES
 from app.models import (
     PlatformSetting,
     PointTransaction,
@@ -25,6 +26,41 @@ FAMILY_CENTER = {"lat": 55.8128, "lng": 49.1086, "label": "Центр семьи
 
 
 _SHOPPER_DESCRIPTION = "Многоразовая сумка с городской символикой."
+
+_OLD_RIVERFRONT_POINTS = {
+    "г. Казань, ул. Федосеевская, д. 1 (Кремлёвская набережная)": (55.8015, 49.1088),
+    "г. Казань, Кремлёвская набережная, д. 33 (Парк «Урам»)": (55.8037, 49.1407),
+}
+
+
+def _update_saved_riverfront_points(db: Session) -> None:
+    corrections = {
+        label: (_OLD_RIVERFRONT_POINTS[place["normalized_address"]], place["lat"], place["lng"])
+        for place in KAZAN_DEMO_ADDRESSES
+        if place["normalized_address"] in _OLD_RIVERFRONT_POINTS
+        for label in (place["normalized_address"], place["label"])
+    }
+
+    tasks = db.query(Task).filter(
+        Task.coordinates_json.contains("49.1088") | Task.coordinates_json.contains("49.1407")
+    )
+    for task in tasks:
+        try:
+            points = json.loads(task.coordinates_json)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(points, list):
+            continue
+        changed = False
+        for point in points:
+            if not isinstance(point, dict) or not isinstance(point.get("label"), str):
+                continue
+            correction = corrections.get(point["label"])
+            if correction and (point.get("lat"), point.get("lng")) == correction[0]:
+                _, point["lat"], point["lng"] = correction
+                changed = True
+        if changed:
+            task.coordinates_json = json.dumps(points, ensure_ascii=False)
 
 
 def _seed_shop_rewards(db: Session) -> None:
@@ -88,6 +124,7 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
     if db.query(User).count() > 0:
         seed_organizer_examples(db)
         _seed_shop_rewards(db)
+        _update_saved_riverfront_points(db)
         db.commit()
         return
 

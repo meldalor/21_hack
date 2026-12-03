@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 
@@ -175,3 +176,29 @@ def test_demo_residents_have_distinct_balances():
         }
         balances = [resident["points_balance"] for resident in residents]
         assert len(balances) == len(set(balances))
+
+
+def test_seed_corrects_saved_riverfront_points_without_resetting_tasks():
+    with TestClient(app) as client:
+        assert client.post("/api/demo/reset").status_code == 200
+        route = next(
+            task for task in client.get("/api/tasks", params={"role": "resident"}).json()
+            if task["title"] == "Найдите места, где велодорожка внезапно обрывается"
+        )
+        corrected = route["coordinates"]
+        assert [(point["lat"], point["lng"]) for point in corrected] == [
+            (55.802235, 49.109383), (55.804134, 49.146145),
+        ]
+        old_points = [
+            {**corrected[0], "lat": 55.8015, "lng": 49.1088},
+            {**corrected[1], "lat": 55.8037, "lng": 49.1407},
+        ]
+        selected_by_user = {**old_points[1], "label": "Пользовательская точка"}
+        with SessionLocal() as db:
+            db.get(Task, route["id"]).coordinates_json = json.dumps([*old_points, selected_by_user])
+            db.commit()
+
+    with TestClient(app) as client:
+        task = client.get(f"/api/tasks/{route['id']}", params={"resident_id": 1}).json()["task"]
+        assert task["title"] == route["title"]
+        assert task["coordinates"] == [*corrected, selected_by_user]
