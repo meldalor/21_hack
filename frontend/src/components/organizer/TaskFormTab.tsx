@@ -8,6 +8,15 @@ import {
   isValidTime,
   splitIsoToDateAndTime,
 } from "../../utils/taskFormat";
+import {
+  MIN_CRITERION_LENGTH,
+  MIN_OFFLINE_CODE_LENGTH,
+  MIN_POLL_QUESTION_LENGTH,
+  MIN_TASK_DESCRIPTION_LENGTH,
+  MIN_TASK_STEPS_LENGTH,
+  MIN_TASK_TITLE_LENGTH,
+  findProhibitedContent,
+} from "../../utils/validation";
 import { FieldHelpTooltip } from "./FieldHelpTooltip";
 import { AddressAutocomplete } from "./AddressAutocomplete";
 
@@ -195,8 +204,21 @@ export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, o
   const validateClient = (): Record<string, string> => {
     const next: Record<string, string> = {};
 
-    if (!title.trim()) next.title = "Укажите название задания.";
-    if (!description.trim()) next.description = "Заполните описание и цель задания.";
+    const cleanTitle = title.trim();
+    if (cleanTitle.length < MIN_TASK_TITLE_LENGTH) {
+      next.title = `Название задания должно содержать минимум ${MIN_TASK_TITLE_LENGTH} символов.`;
+    } else {
+      const badTitle = findProhibitedContent(cleanTitle);
+      if (badTitle) next.title = badTitle;
+    }
+
+    const cleanDescription = description.trim();
+    if (cleanDescription.length < MIN_TASK_DESCRIPTION_LENGTH) {
+      next.description = `Описание и цель задания должны содержать минимум ${MIN_TASK_DESCRIPTION_LENGTH} символов.`;
+    } else {
+      const badDesc = findProhibitedContent(cleanDescription);
+      if (badDesc) next.description = badDesc;
+    }
 
     if (locationType === "address") {
       if (!addressRaw.trim()) {
@@ -207,6 +229,9 @@ export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, o
     } else if (locationType === "multi") {
       if (!locationZone.trim() && locationAddresses.length === 0) {
         next.locationZone = "Опишите зону выполнения или добавьте места из справочника.";
+      } else {
+        const badZone = findProhibitedContent(locationZone);
+        if (badZone) next.locationZone = badZone;
       }
       if (locationSearch.trim()) {
         next.locationAddresses = "Выберите место из подсказок или очистите строку поиска.";
@@ -261,14 +286,34 @@ export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, o
       }
     }
 
-    if (!stepsInstructions.trim()) {
-      next.stepsInstructions = "Опишите порядок действий от начала задания до отправки подтверждения.";
+    const cleanSteps = stepsInstructions.trim();
+    if (cleanSteps.length < MIN_TASK_STEPS_LENGTH) {
+      next.stepsInstructions = `Опишите порядок действий подробнее (минимум ${MIN_TASK_STEPS_LENGTH} символов).`;
+    } else {
+      const badSteps = findProhibitedContent(cleanSteps);
+      if (badSteps) next.stepsInstructions = badSteps;
     }
+
+    const badTraining = findProhibitedContent(trainingMaterial);
+    if (badTraining) next.trainingMaterial = badTraining;
 
     const cleanCriteria = criteria.map((c) => c.trim()).filter(Boolean);
     if (cleanCriteria.length === 0) {
       next.criteria = "Добавьте хотя бы один критерий проверки отчёта.";
+    } else if (cleanCriteria.some((c) => c.length < MIN_CRITERION_LENGTH)) {
+      next.criteria = `Каждый критерий проверки должен содержать минимум ${MIN_CRITERION_LENGTH} символов.`;
+    } else {
+      const badCriterion = cleanCriteria.map((c) => findProhibitedContent(c)).find(Boolean);
+      if (badCriterion) next.criteria = badCriterion;
     }
+
+    if (photoSupported && requiresPhoto) {
+      const badPhotoNote = findProhibitedContent(photoNote);
+      if (badPhotoNote) next.photoNote = badPhotoNote;
+    }
+
+    const badParticipantNote = findProhibitedContent(participantNote);
+    if (badParticipantNote) next.participantNote = badParticipantNote;
 
     if (!/^\d+$/.test(pointsStr.trim())) {
       next.points = "Баллы должны быть целым числом от 1 до 10 000.";
@@ -279,10 +324,28 @@ export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, o
       }
     }
 
+    if (verificationMode === "poll") {
+      const cleanQuestion = pollQuestion.trim();
+      const opts = pollOptions.split(",").map((s) => s.trim()).filter(Boolean);
+      const uniqueOpts = new Set(opts.map((o) => o.toLowerCase()));
+      if (cleanQuestion.length < MIN_POLL_QUESTION_LENGTH) {
+        next.verificationMode = `Текст вопроса мини-опроса должен содержать минимум ${MIN_POLL_QUESTION_LENGTH} символа.`;
+      } else if (uniqueOpts.size < 2) {
+        next.verificationMode = "Укажите минимум 2 разных варианта ответа через запятую.";
+      } else {
+        const badPoll = findProhibitedContent(`${cleanQuestion} ${opts.join(" ")}`);
+        if (badPoll) next.verificationMode = badPoll;
+      }
+    }
+
     if (verificationMode === "code") {
-      const codes = codesInput.split(",").map((s) => s.trim()).filter(Boolean);
+      const codes = codesInput.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
       if (codes.length === 0) {
         next.verificationMode = "Добавьте хотя бы один одноразовый код.";
+      } else if (codes.some((c) => c.length < MIN_OFFLINE_CODE_LENGTH)) {
+        next.verificationMode = `Каждый одноразовый код должен содержать минимум ${MIN_OFFLINE_CODE_LENGTH} символа.`;
+      } else if (new Set(codes).size !== codes.length) {
+        next.verificationMode = "Одноразовые коды в одном задании не должны повторяться.";
       }
     }
 
@@ -831,8 +894,13 @@ export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, o
             value={trainingMaterial}
             onChange={(e) => setTrainingMaterial(e.target.value)}
             placeholder="Краткая инструкция или ссылка на памятку (необязательно)"
-            className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-[var(--kzn-blue)] focus:outline-none"
+            className={`w-full rounded-xl border p-3 text-sm focus:outline-none ${
+              errors.trainingMaterial ? "border-red-400" : "border-slate-300 focus:border-[var(--kzn-blue)]"
+            }`}
           />
+          {errors.trainingMaterial && (
+            <p className="mt-1 text-xs font-medium text-red-600">{errors.trainingMaterial}</p>
+          )}
         </div>
 
         {/* Критерии проверки списком */}
@@ -989,13 +1057,20 @@ export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, o
               />
             </label>
             {requiresPhoto && (
-              <input
-                type="text"
-                value={photoNote}
-                onChange={(e) => setPhotoNote(e.target.value)}
-                placeholder="Уточните, что именно должно быть видно на снимке (например, экран нового турникета)"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              />
+              <div>
+                <input
+                  type="text"
+                  value={photoNote}
+                  onChange={(e) => setPhotoNote(e.target.value)}
+                  placeholder="Уточните, что именно должно быть видно на снимке (например, экран нового турникета)"
+                  className={`w-full rounded-xl border px-3 py-2 text-xs ${
+                    errors.photoNote ? "border-red-400" : "border-slate-300"
+                  }`}
+                />
+                {errors.photoNote && (
+                  <p className="mt-1 text-xs font-medium text-red-600">{errors.photoNote}</p>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -1058,8 +1133,13 @@ export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, o
             value={participantNote}
             onChange={(e) => setParticipantNote(e.target.value)}
             placeholder="Например: перчатки выдаются на месте, вход со стороны ул. Ершова"
-            className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-[var(--kzn-blue)] focus:outline-none"
+            className={`w-full rounded-xl border p-3 text-sm focus:outline-none ${
+              errors.participantNote ? "border-red-400" : "border-slate-300 focus:border-[var(--kzn-blue)]"
+            }`}
           />
+          {errors.participantNote && (
+            <p className="mt-1 text-xs font-medium text-red-600">{errors.participantNote}</p>
+          )}
         </div>
       </section>
 

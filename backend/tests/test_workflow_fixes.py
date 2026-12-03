@@ -180,3 +180,106 @@ def test_resident_catalog_hides_completed_one_time_and_active_tasks():
         # Task 2 is STILL available in catalog for resident 4
         cat4 = {t["id"] for t in client.get("/api/tasks", params={"role": "resident", "resident_id": 4}).json()}
         assert 2 in cat4
+
+
+def test_pre_submission_validation_blocks_invalid_tasks_and_reports():
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+
+        base_task = {
+            "organizer_id": 2,
+            "title": "Проверка детских площадок",
+            "description": "Помогите оценить состояние детских площадок во дворах города.",
+            "category": "monitoring",
+            "location_type": "online",
+            "schedule_mode": "flexible",
+            "report_deadline_at": "2026-12-30T20:00+03:00",
+            "steps_instructions": "Осмотрите площадку и отправьте подробный текстовый отчёт.",
+            "criteria": ["Описано состояние качелей и покрытия"],
+            "points": 20,
+            "is_one_time": True,
+            "verification_mode": "manual",
+        }
+
+        # Task pre-validation: too short title/description/steps/criteria
+        assert client.post("/api/tasks", json={**base_task, "title": "Тест"}).status_code == 422
+        assert client.post("/api/tasks", json={**base_task, "description": "Коротко"}).status_code == 422
+        assert client.post("/api/tasks", json={**base_task, "steps_instructions": "Сделай"}).status_code == 422
+        assert client.post("/api/tasks", json={**base_task, "criteria": ["Ок"]}).status_code == 422
+
+        # Task pre-validation: personal data and spam blocked before saving
+        assert (
+            client.post("/api/tasks", json={**base_task, "description": "Пишите на почту test@example.com для деталей."}).status_code
+            == 422
+        )
+        assert (
+            client.post("/api/tasks", json={**base_task, "participant_note": "Звоните +7 (999) 123-45-67 на входе."}).status_code
+            == 422
+        )
+        assert (
+            client.post("/api/tasks", json={**base_task, "title": "Реклама онлайн казино Казани"}).status_code
+            == 422
+        )
+
+        # Task pre-validation: poll requires valid question and >= 2 unique options; code requires unique >=3 char codes
+        assert (
+            client.post(
+                "/api/tasks",
+                json={**base_task, "verification_mode": "poll", "poll_questions": []},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/tasks",
+                json={
+                    **base_task,
+                    "verification_mode": "poll",
+                    "poll_questions": [{"id": "q1", "question": "Нравится?", "options": ["Да", "да"]}],
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/tasks",
+                json={**base_task, "verification_mode": "code", "offline_codes": ["KZN-1", "kzn-1"]},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/tasks",
+                json={**base_task, "verification_mode": "code", "offline_codes": ["AB"]},
+            ).status_code
+            == 422
+        )
+
+        # Report pre-validation: repeated chars, personal data, non-image photo, short code
+        assert (
+            client.post("/api/tasks/1/submit", data={"resident_id": "1", "report_text": "aaaaaaaaaaaaaaaaaaaaaaaaa"}).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/tasks/1/submit",
+                data={"resident_id": "1", "report_text": "Убрал парк, мой телефон 89171234567 для связи."},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/tasks/1/submit",
+                data={
+                    "resident_id": "1",
+                    "report_text": "Убрал центральную аллею парка имени Горького и вынес мусор.",
+                },
+                files={"photo": ("notes.txt", b"plain text", "text/plain")},
+            ).status_code
+            == 422
+        )
+        client.patch("/api/tasks/3/moderate", json={"decision": "approved", "comment": "Ок"})
+        assert (
+            client.post("/api/tasks/3/submit", data={"resident_id": "1", "submitted_code": " "}).status_code
+            == 422
+        )

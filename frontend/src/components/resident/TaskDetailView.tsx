@@ -27,6 +27,12 @@ import {
   formatStartTimeHuman,
   formatVerificationMode,
 } from "../../utils/taskFormat";
+import {
+  MIN_OFFLINE_CODE_LENGTH,
+  MIN_REPORT_LENGTH,
+  validatePhotoFile,
+  validateReportText,
+} from "../../utils/validation";
 import { KazanMap } from "./KazanMap";
 
 interface Props {
@@ -66,10 +72,13 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
   const [showSubmitForm, setShowSubmitForm] = useState(false);
 
   const [reportText, setReportText] = useState("");
+  const [reportError, setReportError] = useState<string | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [pollAnswers, setPollAnswers] = useState<Record<string, string>>({});
+  const [pollError, setPollError] = useState<string | null>(null);
   const [offlineCode, setOfflineCode] = useState("");
+  const [codeError, setCodeError] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "warn" | "err"; text: string } | null>(null);
@@ -105,9 +114,13 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
     setShowSubmitForm(false);
     setFeedback(null);
     setReportText("");
+    setReportError(null);
     setPhotoFile(null);
+    setPhotoError(null);
     setPollAnswers({});
+    setPollError(null);
     setOfflineCode("");
+    setCodeError(null);
     loadDetail();
   }, [loadDetail]);
 
@@ -137,15 +150,40 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
   const handleSubmit = async () => {
     if (!task) return;
     setFeedback(null);
+    setReportError(null);
     setPhotoError(null);
+    setPollError(null);
+    setCodeError(null);
 
-    if (
-      task.requires_photo &&
-      (task.verification_mode === "manual" || task.verification_mode === "ai_assist") &&
-      !photoFile
-    ) {
-      setPhotoError("Для этого задания обязательно приложить фотографию.");
-      return;
+    if (task.verification_mode === "poll") {
+      const missingCount = task.poll_questions.filter((q) => !(pollAnswers[q.id] ?? "").trim()).length;
+      if (missingCount > 0) {
+        setPollError(`Ответьте на все вопросы опроса (осталось: ${missingCount}).`);
+        return;
+      }
+    } else if (task.verification_mode === "code") {
+      if (offlineCode.trim().length < MIN_OFFLINE_CODE_LENGTH) {
+        setCodeError(`Введите одноразовый код от координатора (минимум ${MIN_OFFLINE_CODE_LENGTH} символа).`);
+        return;
+      }
+    } else {
+      let hasError = false;
+      const textErr = validateReportText(reportText);
+      if (textErr) {
+        setReportError(textErr);
+        hasError = true;
+      }
+      if (task.requires_photo && !photoFile) {
+        setPhotoError("Для этого задания обязательно приложить фотографию.");
+        hasError = true;
+      } else if (photoFile) {
+        const fileErr = validatePhotoFile(photoFile);
+        if (fileErr) {
+          setPhotoError(fileErr);
+          hasError = true;
+        }
+      }
+      if (hasError) return;
     }
 
     setBusy(true);
@@ -555,6 +593,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                           checked={pollAnswers[q.id] === opt}
                           onChange={() => {
                             setFeedback(null);
+                            setPollError(null);
                             setPollAnswers((prev) => ({ ...prev, [q.id]: opt }));
                           }}
                           className="accent-[var(--kzn-blue)]"
@@ -565,6 +604,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                   </div>
                 </div>
               ))}
+              {pollError && <p className="text-xs font-medium text-[var(--kzn-danger)]">{pollError}</p>}
             </div>
           )}
 
@@ -579,30 +619,51 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                 value={offlineCode}
                 onChange={(e) => {
                   setFeedback(null);
+                  setCodeError(null);
                   setOfflineCode(e.target.value);
                 }}
                 placeholder="Например: KZN-RUN-101"
-                className="w-full rounded-lg border border-[var(--kzn-border)] bg-white px-3 py-2.5 text-sm uppercase focus:border-[var(--kzn-blue)] focus:outline-none"
+                className={`w-full rounded-lg border bg-white px-3 py-2.5 text-sm uppercase focus:outline-none ${
+                  codeError ? "border-[var(--kzn-danger)]" : "border-[var(--kzn-border)] focus:border-[var(--kzn-blue)]"
+                }`}
               />
+              {codeError && <p className="mt-1 text-xs font-medium text-[var(--kzn-danger)]">{codeError}</p>}
             </div>
           )}
 
           {(task.verification_mode === "manual" || task.verification_mode === "ai_assist") && (
             <>
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[var(--kzn-navy)]">
-                  Текст отчёта о выполнении
-                </label>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-[var(--kzn-navy)]">
+                    Текст отчёта о выполнении
+                  </label>
+                  <span
+                    className={`text-xs font-medium ${
+                      reportText.trim().replace(/\s+/g, " ").length >= MIN_REPORT_LENGTH
+                        ? "text-[var(--kzn-green)]"
+                        : "text-[var(--kzn-muted)]"
+                    }`}
+                  >
+                    {reportText.trim().replace(/\s+/g, " ").length} / {MIN_REPORT_LENGTH} мин.
+                  </span>
+                </div>
                 <textarea
                   rows={4}
                   value={reportText}
                   onChange={(e) => {
                     setFeedback(null);
+                    setReportError(null);
                     setReportText(e.target.value);
                   }}
-                  placeholder="Опишите результат выполнения по критериям задания (от 20 символов)"
-                  className="w-full rounded-lg border border-[var(--kzn-border)] bg-white p-3 text-sm focus:border-[var(--kzn-blue)] focus:outline-none"
+                  placeholder={`Опишите результат выполнения по критериям задания (от ${MIN_REPORT_LENGTH} символов)`}
+                  className={`w-full rounded-lg border bg-white p-3 text-sm focus:outline-none ${
+                    reportError
+                      ? "border-[var(--kzn-danger)]"
+                      : "border-[var(--kzn-border)] focus:border-[var(--kzn-blue)]"
+                  }`}
                 />
+                {reportError && <p className="mt-1 text-xs font-medium text-[var(--kzn-danger)]">{reportError}</p>}
               </div>
 
               <div>
@@ -619,7 +680,16 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                   type="file"
                   accept="image/*"
                   onChange={(e) => {
-                    setPhotoFile(e.target.files?.[0] ?? null);
+                    const file = e.target.files?.[0] ?? null;
+                    if (file) {
+                      const err = validatePhotoFile(file);
+                      if (err) {
+                        setPhotoFile(null);
+                        setPhotoError(err);
+                        return;
+                      }
+                    }
+                    setPhotoFile(file);
                     setPhotoError(null);
                   }}
                   className="block w-full text-xs text-[var(--kzn-muted)] file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--kzn-secondary-bg)] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[var(--kzn-navy)] hover:file:bg-[var(--kzn-secondary-hover)]"

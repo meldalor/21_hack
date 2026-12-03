@@ -31,6 +31,18 @@ from app.models import (
 )
 from app.moderation import run_submission_verification, run_task_premoderation
 from app.seed import seed_database
+from app.validation import (
+    ALLOWED_PHOTO_EXTENSIONS,
+    MAX_PHOTO_BYTES,
+    MIN_CRITERION_LENGTH,
+    MIN_OFFLINE_CODE_LENGTH,
+    MIN_POLL_QUESTION_LENGTH,
+    MIN_TASK_DESCRIPTION_LENGTH,
+    MIN_TASK_STEPS_LENGTH,
+    MIN_TASK_TITLE_LENGTH,
+    find_prohibited_content,
+    validate_report_text_value,
+)
 
 UPLOADS_DIR = BASE_DIR / "uploads"
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -231,10 +243,16 @@ def _verify_task_address(address: str) -> dict[str, Any]:
 def _validate_and_normalize_task_payload(payload: TaskCreate, previous_task: Task | None = None) -> dict[str, Any]:
     title = payload.title.strip()
     description = payload.description.strip()
-    if not title:
-        raise HTTPException(status_code=422, detail="Укажите название задания.")
-    if not description:
-        raise HTTPException(status_code=422, detail="Заполните поле «Описание и цель».")
+    if len(title) < MIN_TASK_TITLE_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Название задания должно содержать минимум {MIN_TASK_TITLE_LENGTH} символов.",
+        )
+    if len(description) < MIN_TASK_DESCRIPTION_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Описание и цель задания должны содержать минимум {MIN_TASK_DESCRIPTION_LENGTH} символов.",
+        )
 
     if payload.verification_mode not in ALLOWED_VERIFICATION_MODES:
         raise HTTPException(status_code=422, detail="Неизвестный способ подтверждения.")
@@ -368,16 +386,89 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, previous_task: Tas
             status_code=422,
             detail="Добавьте хотя бы один критерий в поле «Условия выполнения и критерии проверки».",
         )
+    for item in clean_criteria:
+        if len(item) < MIN_CRITERION_LENGTH:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Каждый критерий проверки должен содержать минимум {MIN_CRITERION_LENGTH} символов.",
+            )
     if not clean_conditions:
         clean_conditions = "; ".join(clean_criteria)
 
     steps_text = (payload.steps_instructions or "").strip()
-    if not steps_text:
-        raise HTTPException(status_code=422, detail="Заполните поле «Как выполнить задание».")
+    if len(steps_text) < MIN_TASK_STEPS_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Поле «Как выполнить задание» должно содержать минимум {MIN_TASK_STEPS_LENGTH} символов.",
+        )
 
     training_text = (payload.training_material or "").strip() or None
     photo_note = (payload.photo_requirement_note or "").strip() or None if payload.requires_photo else None
     participant_note = (payload.participant_note or "").strip() or None
+
+    # Pre-validate prohibited words / personal data across all text fields before saving
+    for field_label, field_val in [
+        ("Название задания", title),
+        ("Описание и цель", description),
+        ("Как выполнить задание", steps_text),
+        ("Зона выполнения", location_zone),
+        ("Обучение перед выполнением", training_text),
+        ("Требование к фото", photo_note),
+        ("Примечание для участников", participant_note),
+        *[(f"Критерий «{c[:30]}»", c) for c in clean_criteria],
+    ]:
+        prohibited = find_prohibited_content(field_val)
+        if prohibited:
+            raise HTTPException(status_code=422, detail=f"{field_label}: {prohibited}")
+
+    # Mode-specific pre-validation (poll questions / offline codes)
+    if payload.verification_mode == "poll":
+        raw_questions = (
+            [q.model_dump() for q in payload.poll_questions]
+            if payload.poll_questions is not None
+            else (_parse_json(previous_task.poll_questions_json, []) if previous_task is not None else [])
+        )
+        if not raw_questions:
+            raise HTTPException(status_code=422, detail="Для мини-опроса добавьте хотя бы один вопрос.")
+        for q in raw_questions:
+            q_text = str(q.get("question", "")).strip()
+            opts = [str(o).strip() for o in (q.get("options") or []) if str(o).strip()]
+            if len(q_text) < MIN_POLL_QUESTION_LENGTH:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Текст вопроса мини-опроса должен содержать минимум {MIN_POLL_QUESTION_LENGTH} символа.",
+                )
+            if len(set(o.lower() for o in opts)) < 2:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Для каждого вопроса мини-опроса укажите минимум 2 разных варианта ответа.",
+                )
+            prohibited_q = find_prohibited_content(f"{q_text} {' '.join(opts)}")
+            if prohibited_q:
+                raise HTTPException(status_code=422, detail=f"Мини-опрос: {prohibited_q}")
+
+    elif payload.verification_mode == "code":
+        raw_codes = (
+            [c.strip().upper() for c in payload.offline_codes if c and c.strip()]
+            if payload.offline_codes is not None
+            else (
+                [str(item.get("code", "")).strip().upper() for item in _parse_json(previous_task.offline_codes_json, [])]
+                if previous_task is not None
+                else []
+            )
+        )
+        if not raw_codes:
+            raise HTTPException(status_code=422, detail="Для офлайн-подтверждения добавьте хотя бы один одноразовый код.")
+        if any(len(c) < MIN_OFFLINE_CODE_LENGTH for c in raw_codes):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Каждый одноразовый код должен содержать минимум {MIN_OFFLINE_CODE_LENGTH} символа.",
+            )
+        if len(set(raw_codes)) != len(raw_codes):
+            raise HTTPException(
+                status_code=422,
+                detail="Одноразовые коды в одном задании не должны повторяться.",
+            )
 
     return {
         "title": title,
@@ -1033,6 +1124,92 @@ async def submit_task_report(
     if datetime.now(KAZAN_TZ) > deadline_dt:
         raise HTTPException(status_code=400, detail="Приём отчётов завершён.")
 
+    # Pre-check participation state: block duplicate active review or already completed one-time task
+    in_review_sub = (
+        db.query(Submission)
+        .filter(
+            Submission.task_id == task_id,
+            Submission.resident_id == resident_id,
+            Submission.status.in_(("pending_organizer", "escalated_moderator")),
+        )
+        .first()
+    )
+    if in_review_sub:
+        raise HTTPException(status_code=400, detail="Ваш отчёт по этому заданию уже находится на проверке.")
+
+    if task.is_one_time:
+        already_done = (
+            db.query(Submission)
+            .filter(
+                Submission.task_id == task_id,
+                Submission.resident_id == resident_id,
+                Submission.status == "approved",
+            )
+            .first()
+        )
+        if already_done:
+            raise HTTPException(status_code=400, detail="Вы уже выполнили это одноразовое задание.")
+
+    # Pre-validate uploaded photo before saving to disk
+    raw_bytes: bytes | None = None
+    photo_ext = ".jpg"
+    if photo and photo.filename:
+        ext = Path(photo.filename).suffix.lower()
+        content_type = (photo.content_type or "").lower()
+        if ext not in ALLOWED_PHOTO_EXTENSIONS and not content_type.startswith("image/"):
+            raise HTTPException(
+                status_code=422,
+                detail="Допустимы только файлы изображений (JPEG, PNG, WebP, GIF).",
+            )
+        raw_bytes = await photo.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=422, detail="Прикреплённый файл изображения пуст.")
+        if len(raw_bytes) > MAX_PHOTO_BYTES:
+            raise HTTPException(status_code=422, detail="Размер фотографии не должен превышать 10 МБ.")
+        photo_ext = ext if ext in ALLOWED_PHOTO_EXTENSIONS else ".jpg"
+
+    # Server-side enforcement of required photo
+    if task.requires_photo and task.verification_mode in PHOTO_SUPPORTED_MODES and not raw_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail="Для этого задания обязательно приложить фотографию.",
+        )
+
+    # Mode-specific pre-validation before saving submission or calling GigaChat
+    parsed_poll = None
+    if poll_answers:
+        try:
+            parsed_poll = json.loads(poll_answers)
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=400, detail="Некорректный JSON ответов опроса")
+
+    if task.verification_mode == "poll":
+        if not isinstance(parsed_poll, dict):
+            raise HTTPException(status_code=422, detail="Ответьте на все вопросы мини-опроса перед отправкой.")
+        questions = _parse_json(task.poll_questions_json, [])
+        missing = [q["id"] for q in questions if not str(parsed_poll.get(q["id"], "")).strip()]
+        if missing:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Ответьте на все вопросы мини-опроса (не заполнено: {len(missing)} из {len(questions)}).",
+            )
+        for q in questions:
+            allowed_opts = [str(o) for o in (q.get("options") or [])]
+            chosen = str(parsed_poll.get(q["id"], "")).strip()
+            if allowed_opts and chosen not in allowed_opts:
+                raise HTTPException(status_code=422, detail="Выберите допустимый вариант ответа в мини-опросе.")
+    elif task.verification_mode == "code":
+        clean_code = (submitted_code or "").strip().upper()
+        if len(clean_code) < MIN_OFFLINE_CODE_LENGTH:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Введите одноразовый код от координатора (минимум {MIN_OFFLINE_CODE_LENGTH} символа).",
+            )
+    else:
+        report_err = validate_report_text_value(report_text)
+        if report_err:
+            raise HTTPException(status_code=422, detail=report_err)
+
     # Ensure participation record exists so the task is tracked in "Мои задания"
     part = (
         db.query(TaskParticipation)
@@ -1046,29 +1223,12 @@ async def submit_task_report(
 
     photo_path = None
     photo_hash = None
-    if photo and photo.filename:
-        raw_bytes = await photo.read()
-        if raw_bytes:
-            photo_hash = hashlib.sha256(raw_bytes).hexdigest()
-            ext = Path(photo.filename).suffix.lower() or ".jpg"
-            safe_name = f"sub_{task_id}_{resident_id}_{secrets.token_hex(4)}{ext}"
-            target = UPLOADS_DIR / safe_name
-            target.write_bytes(raw_bytes)
-            photo_path = str(target)
-
-    # Server-side enforcement of required photo
-    if task.requires_photo and task.verification_mode in PHOTO_SUPPORTED_MODES and not photo_path:
-        raise HTTPException(
-            status_code=400,
-            detail="Для этого задания обязательно приложить фотографию.",
-        )
-
-    parsed_poll = None
-    if poll_answers:
-        try:
-            parsed_poll = json.loads(poll_answers)
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=400, detail="Некорректный JSON ответов опроса")
+    if raw_bytes:
+        photo_hash = hashlib.sha256(raw_bytes).hexdigest()
+        safe_name = f"sub_{task_id}_{resident_id}_{secrets.token_hex(4)}{photo_ext}"
+        target = UPLOADS_DIR / safe_name
+        target.write_bytes(raw_bytes)
+        photo_path = str(target)
 
     verification = run_submission_verification(
         db=db,
