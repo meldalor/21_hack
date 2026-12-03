@@ -8,6 +8,7 @@ import { RewardsView } from "../components/resident/RewardsView";
 import { TaskDetailView } from "../components/resident/TaskDetailView";
 
 interface Props {
+  residentId: number;
   refreshTick: number;
   onDataChange: () => void;
 }
@@ -20,7 +21,7 @@ interface ReturnContext {
   scrollY: number;
 }
 
-export function ResidentPage({ refreshTick, onDataChange }: Props) {
+export function ResidentPage({ residentId, refreshTick, onDataChange }: Props) {
   const [subpage, setSubpage] = useState<ResidentSubpage>("catalog");
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>("all");
   const [myTasksTab, setMyTasksTab] = useState<ParticipationBucket>("in_progress");
@@ -34,14 +35,14 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
 
   const load = useCallback(async () => {
     const [t, p, prof] = await Promise.all([
-      api.getTasks("resident", undefined, undefined, 1),
-      api.getParticipations(1),
-      api.getProfile(1),
+      api.getTasks("resident", undefined, undefined, residentId),
+      api.getParticipations(residentId),
+      api.getProfile(residentId),
     ]);
     setTasks(t);
     setParticipations(p);
     setProfile(prof);
-  }, []);
+  }, [residentId]);
 
   useEffect(() => {
     load();
@@ -161,6 +162,7 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
       {selectedTaskId !== null ? (
         <TaskDetailView
           taskId={selectedTaskId}
+          residentId={residentId}
           backLabel="Назад к заданиям"
           onBack={handleBackFromDetail}
           onDataChange={() => {

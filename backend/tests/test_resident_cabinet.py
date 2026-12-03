@@ -152,3 +152,19 @@ def test_in_progress_sorted_by_nearest_deadline():
         p = client.get("/api/participations", params={"resident_id": 1}).json()
         ordered_ids = [item["task_id"] for item in p["in_progress"]]
         assert ordered_ids == [1, 2, 4]
+
+
+def test_demo_residents_have_distinct_balances():
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+
+        residents = [user for user in client.get("/api/users").json() if user["role"] == "resident"]
+
+        assert {resident["name"] for resident in residents} == {
+            "Айрат Сафин",
+            "Динара Валиева",
+            "Мария Кузнецова",
+            "Рустам Гарифуллин",
+        }
+        balances = [resident["points_balance"] for resident in residents]
+        assert len(balances) == len(set(balances))

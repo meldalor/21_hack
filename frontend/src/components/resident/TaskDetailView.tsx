@@ -32,6 +32,7 @@ import { KazanMap } from "./KazanMap";
 
 interface Props {
   taskId: number;
+  residentId: number;
   backLabel?: string;
   onBack: () => void;
   onDataChange: () => void;
@@ -57,7 +58,13 @@ function getConfirmActionLabel(mode: Task["verification_mode"], isRevision: bool
   return "Отправить отчёт";
 }
 
-export function TaskDetailView({ taskId, backLabel = "Назад к заданиям", onBack, onDataChange }: Props) {
+export function TaskDetailView({
+  taskId,
+  residentId,
+  backLabel = "Назад к заданиям",
+  onBack,
+  onDataChange,
+}: Props) {
   const [task, setTask] = useState<Task | null>(null);
   const [participation, setParticipation] = useState<ParticipationItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -81,7 +88,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await api.getTaskDetail(taskId, 1);
+      const res = await api.getTaskDetail(taskId, residentId);
       setTask(res.task);
       setParticipation(res.participation);
       if (
@@ -99,7 +106,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskId]);
+  }, [taskId, residentId]);
 
   useEffect(() => {
     setDetailTab("about");
@@ -117,7 +124,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await api.startTask(task.id, 1);
+      const res = await api.startTask(task.id, residentId);
       setParticipation(res.participation);
       setShowSubmitForm(true);
       setFeedback({
@@ -152,7 +159,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
     setBusy(true);
     try {
       const res = await api.submitTask(task.id, {
-        residentId: 1,
+        residentId,
         reportText,
         pollAnswers: task.verification_mode === "poll" ? pollAnswers : undefined,
         submittedCode: task.verification_mode === "code" ? offlineCode : undefined,

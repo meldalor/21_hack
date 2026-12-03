@@ -15,6 +15,7 @@ const ROLE_META: { role: Role; label: string; subtitle: string; icon: typeof Sma
 export default function App() {
   const [role, setRole] = useState<Role>("resident");
   const [organizerId, setOrganizerId] = useState<number | null>(null);
+  const [residentId, setResidentId] = useState<number | null>(null);
   const [organizersOpen, setOrganizersOpen] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
   const [stats, setStats] = useState<ModerationStats | null>(null);
@@ -73,9 +74,13 @@ export default function App() {
   };
 
   const organizers = users.filter((user) => user.role === "organizer");
+  const residents = users.filter((user) => user.role === "resident");
   const organizer = organizers.find((user) => user.id === organizerId) ?? organizers[0];
-  const currentUser = role === "organizer" ? organizer : users.find((user) => user.role === role);
+  const resident = residents.find((user) => user.id === residentId) ?? residents[0];
+  const currentUser = role === "organizer" ? organizer : role === "resident" ? resident : users.find((user) => user.role === role);
   const headerCaption = role === "organizer"
+    ? currentUser?.department
+    : role === "resident" && residents.length > 1
     ? currentUser?.department
     : [currentUser?.name, currentUser?.department].filter(Boolean).join(" · ");
 
@@ -193,6 +198,24 @@ export default function App() {
               })}
             </nav>
 
+            {role === "resident" && residents.length > 1 && (
+              <label className="flex items-center rounded-xl border border-white/20 bg-white/10 px-2.5 py-1.5">
+                <span className="sr-only">Выбрать жителя</span>
+                <select
+                  aria-label="Выбрать жителя"
+                  value={resident?.id ?? ""}
+                  onChange={(event) => setResidentId(Number(event.target.value))}
+                  className="max-w-48 bg-transparent text-xs font-medium text-white outline-none sm:text-sm"
+                >
+                  {residents.map((item) => (
+                    <option key={item.id} value={item.id} className="text-slate-900">
+                      {item.name} — {item.points_balance} б.
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             <button
               type="button"
               onClick={handleReset}
@@ -208,7 +231,14 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6">
-        {role === "resident" && <ResidentPage refreshTick={refreshTick} onDataChange={triggerRefresh} />}
+        {role === "resident" && resident && (
+          <ResidentPage
+            key={resident.id}
+            residentId={resident.id}
+            refreshTick={refreshTick}
+            onDataChange={triggerRefresh}
+          />
+        )}
         {role === "organizer" && organizer && (
           <OrganizerPage key={organizer.id} organizer={organizer} refreshTick={refreshTick} onDataChange={triggerRefresh} />
         )}
