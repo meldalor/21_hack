@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import datetime, timedelta, timezone
 
 _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _tmp_db.close()
@@ -7,8 +8,156 @@ os.environ.setdefault("DATABASE_URL", f"sqlite:///{_tmp_db.name}")
 os.environ["GIGACHAT_AUTH_KEY"] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402
+from httpx import Request, Response  # noqa: E402
 
 from app.main import app  # noqa: E402
+
+
+def test_live_address_suggestions_create_map_markers_after_publication(monkeypatch):
+    monkeypatch.setenv("ADDRESS_DIRECTORY_MODE", "2gis")
+    monkeypatch.setenv("DGIS_GEOCODER_API_KEY", "test-key")
+    address = "Казань, улица Пушкина, 10"
+    attraction = "Казань, ЦПКиО им. М. Горького"
+    points = {address: (55.788809, 49.124486), attraction: (55.798721, 49.149933)}
+    kazan = [{"type": "city", "name": "Казань"}]
+
+    def fake_geocoder(url, *, params, timeout):
+        assert 1 <= params["page_size"] <= 10
+        request = Request("GET", url)
+        if params["q"] == "Вымышленное место":
+            return Response(200, request=request, json={"meta": {"code": 404, "error": {"type": "itemNotFound"}}})
+        assert params["city_id"] == "2956110025720010"
+        items = [
+            {
+                "type": "building" if name == address else "attraction",
+                "name": name.removeprefix("Казань, "),
+                "full_name": name,
+                "point": {"lat": lat, "lon": lng},
+                "adm_div": kazan,
+            }
+            for name, (lat, lng) in points.items()
+        ]
+        if params["q"] == "Пушкина":
+            items.append({
+                **items[0],
+                "full_name": "Верхний Услон, улица Пушкина, 10",
+                "adm_div": [{"type": "settlement", "name": "Верхний Услон"}],
+            })
+        return Response(200, request=request, json={"meta": {"code": 200}, "result": {"items": items}})
+
+    monkeypatch.setattr("app.addresses.httpx.get", fake_geocoder)
+    deadline = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+        lookup = client.get("/api/addresses/suggest", params={"q": "Пушкина"})
+        assert lookup.json()["source"] == "external"
+        assert {place["normalized_address"] for place in lookup.json()["items"]} == set(points)
+        assert client.get("/api/addresses/suggest", params={"q": "Вымышленное место"}).json()["status"] == "not_found"
+
+        payload = _base_task_payload(
+            location_zone=None,
+            location_addresses=[address, attraction],
+            report_deadline_at=deadline,
+        )
+        response = client.post("/api/tasks", json=payload)
+        assert response.status_code == 201, response.text
+        task_id = response.json()["id"]
+        expected = [{"label": name, "lat": lat, "lng": lng} for name, (lat, lng) in points.items()]
+        assert response.json()["coordinates"] == expected
+
+        # A partial address that was not selected must not silently get somebody else's marker.
+        bad = client.post("/api/tasks", json={**payload, "location_addresses": ["Пушкина"]})
+        assert bad.status_code == 422
+
+        decision = client.patch(f"/api/tasks/{task_id}/moderate", json={"decision": "approved"})
+        assert decision.status_code == 200
+        catalog = client.get("/api/tasks", params={"role": "resident"}).json()
+        assert next(task for task in catalog if task["id"] == task_id)["coordinates"] == expected
+
+        single = client.post("/api/tasks", json={
+            **payload, "location_type": "address", "address_normalized": address,
+        })
+        assert single.status_code == 201
+        assert single.json()["address_verified_source"] == "external"
+        assert single.json()["coordinates"] == expected[:1]
+
+
+def test_street_prefix_suggests_houses_that_can_be_saved(monkeypatch):
+    monkeypatch.setenv("ADDRESS_DIRECTORY_MODE", "2gis")
+    monkeypatch.setenv("DGIS_GEOCODER_API_KEY", "test-key")
+    street = {
+        "type": "street",
+        "full_name": "Казань, улица Четаева",
+        "point": {"lat": 55.820, "lon": 49.138},
+        "adm_div": [{"type": "city", "name": "Казань"}],
+    }
+    houses = [
+        {
+            **street,
+            "type": "building",
+            "name": f"улица Четаева, {number}",
+            "full_address_name": f"Казань, улица Четаева, {number}",
+            "point": {"lat": lat, "lon": 49.138},
+        }
+        for number, lat in [(10, 55.823), (4, 55.822)]
+    ]
+    other_city = {**houses[0], "adm_div": [{"type": "city", "name": "Зеленодольск"}]}
+
+    def fake_2gis(url, *, params, timeout):
+        if url.endswith("/suggests"):
+            assert params["q"] in {"Чета", "Четаева"}
+            assert params["region_id"] == "21"
+            assert params["suggest_type"] == "address"
+            assert params["type"] == "building"
+            items = [other_city, street, *houses]
+        else:
+            assert url.endswith("/items/geocode")
+            assert params["city_id"] == "2956110025720010"
+            items = [house for house in houses if house["full_address_name"] == params["q"]] or [street]
+        return Response(200, request=Request("GET", url), json={"meta": {"code": 200}, "result": {"items": items}})
+
+    monkeypatch.setattr("app.addresses.httpx.get", fake_2gis)
+    with TestClient(app) as client:
+        for query in ("Чета", "Четаева"):
+            lookup = client.get("/api/addresses/suggest", params={"q": query})
+            assert lookup.status_code == 200
+            assert lookup.json()["source"] == "external"
+            assert [item["normalized_address"] for item in lookup.json()["items"]] == [
+                house["full_address_name"] for house in houses
+            ]
+
+        payload = _base_task_payload(
+            location_type="address",
+            location_zone=None,
+            report_deadline_at=(datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+        )
+        response = client.post("/api/tasks", json={**payload, "address_raw": street["full_name"]})
+        assert response.status_code == 422
+
+        chosen = houses[0]
+        response = client.post("/api/tasks", json={**payload, "address_normalized": chosen["full_address_name"]})
+        assert response.status_code == 201
+        assert response.json()["coordinates"] == [{
+            "label": chosen["full_address_name"], "lat": chosen["point"]["lat"], "lng": chosen["point"]["lon"],
+        }]
+
+
+def test_fixed_schedule_requires_time_and_deadline_after_end():
+    day = (datetime.now(timezone.utc) + timedelta(days=2)).date().isoformat()
+    payload = _base_task_payload(
+        schedule_mode="fixed",
+        event_start_at=f"{day}T10:00+03:00",
+        event_end_at=f"{day}T12:00+03:00",
+        report_deadline_at=f"{day}T11:00+03:00",
+    )
+    with TestClient(app) as client:
+        invalid_end = client.post("/api/tasks", json=payload)
+        assert invalid_end.status_code == 422
+        assert "раньше окончания" in invalid_end.json()["detail"]
+        no_time = client.post("/api/tasks", json={**payload, "event_start_at": day})
+        assert no_time.status_code == 422
+        assert "Укажите время" in no_time.json()["detail"]
 
 
 def _base_task_payload(**overrides):

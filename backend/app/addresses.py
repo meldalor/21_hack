@@ -2,6 +2,16 @@ import os
 import re
 from typing import Any
 
+import httpx
+
+# Город из справочника 2ГИС. Поиск по одному текстовому запросу также возвращает совпадения из соседних населённых пунктов.
+KAZAN_CITY_ID = "2956110025720010"
+KAZAN_REGION_ID = "21"
+GEOCODER_URL = "https://catalog.api.2gis.com/3.0/items/geocode"
+SUGGEST_URL = "https://catalog.api.2gis.com/3.0/suggests"
+POINT_TYPES = {"building", "attraction", "station", "station_entrance", "station_platform", "gate"}
+GEOCODER_PAGE_LIMIT = 10
+
 # Локальный демосправочник адресов и общественных пространств Казани с координатами (WGS84)
 KAZAN_DEMO_ADDRESSES: list[dict[str, Any]] = [
     {"label": "Парк имени Горького (ул. Николая Ершова, 5)", "normalized_address": "г. Казань, ул. Николая Ершова, д. 5 (ЦПКиО им. Горького)", "district": "Вахитовский", "lat": 55.7976, "lng": 49.1511},
@@ -48,14 +58,82 @@ def _norm(value: str) -> str:
     return cleaned
 
 
-def _check_provider_available() -> None:
-    mode = os.getenv("ADDRESS_DIRECTORY_MODE", "demo").strip().lower()
-    if mode == "unavailable":
+def _geocoder_key() -> str | None:
+    key = os.getenv("DGIS_GEOCODER_API_KEY", "").strip()
+    mode = os.getenv("ADDRESS_DIRECTORY_MODE", "").strip().lower()
+    if mode == "unavailable" or (mode == "2gis" and not key):
         raise AddressDirectoryUnavailableError("Справочник временно недоступен")
+    return key if key and mode != "demo" else None
+
+
+def _search_2gis(url: str, query: str, key: str, limit: int, **filters: str) -> list[dict[str, Any]]:
+    try:
+        response = httpx.get(
+            url,
+            params={
+                "key": key,
+                "q": query,
+                "fields": "items.point,items.adm_div,items.full_address_name",
+                "page_size": min(limit, GEOCODER_PAGE_LIMIT),
+                **filters,
+            },
+            timeout=4.0,
+        )
+        response.raise_for_status()
+        data = response.json()
+    except (httpx.HTTPError, ValueError):
+        raise AddressDirectoryUnavailableError("Справочник временно недоступен") from None
+
+    meta = data.get("meta", {}) if isinstance(data, dict) else {}
+    if meta.get("code") == 404 and (meta.get("error") or {}).get("type") == "itemNotFound":
+        return []
+    if meta.get("code") != 200:
+        raise AddressDirectoryUnavailableError("Справочник временно недоступен")
+
+    found: dict[str, dict[str, Any]] = {}
+    for item in data.get("result", {}).get("items", []):
+        kind = item.get("type")
+        if kind not in POINT_TYPES and not (kind == "adm_div" and item.get("subtype") == "place"):
+            continue
+        divisions = item.get("adm_div") or []
+        if not any(d.get("type") == "city" and _norm(d.get("name", "")) == "казань" for d in divisions):
+            continue
+        point = item.get("point") or {}
+        lat, lng = point.get("lat"), point.get("lon")
+        if not isinstance(lat, (int, float)) or not isinstance(lng, (int, float)):
+            continue
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            continue
+        # У парков и станций нужен идентификатор самого места, а не только адрес ближайшего здания.
+        address = item.get("full_address_name") if kind == "building" else item.get("full_name")
+        address = address or item.get("full_name")
+        if not address:
+            continue
+        district = next((d["name"] for d in divisions if d.get("type") == "district"), "")
+        found.setdefault(_norm(address), {
+            "label": item.get("name") or address,
+            "normalized_address": address,
+            "district": district,
+            "lat": lat,
+            "lng": lng,
+        })
+    return list(found.values())
 
 
 def suggest_addresses(query: str, limit: int = 8) -> dict[str, Any]:
-    _check_provider_available()
+    key = _geocoder_key()
+    if key:
+        query = query.strip()
+        items = []
+        if len(query) >= 3:
+            items = _search_2gis(GEOCODER_URL, query, key, limit, city_id=KAZAN_CITY_ID)
+            if not items:
+                # Геокодер может вернуть только улицу. Автодополнение предлагает конкретные здания.
+                items = _search_2gis(
+                    SUGGEST_URL, query, key, limit, region_id=KAZAN_REGION_ID, suggest_type="address", type="building",
+                )
+        return {"status": "ok" if items else "not_found", "source": "external", "items": items}
+
     q = _norm(query)
     if not q:
         return {
@@ -83,25 +161,21 @@ def suggest_addresses(query: str, limit: int = 8) -> dict[str, Any]:
 
 
 def verify_address(raw_address: str) -> dict[str, Any]:
-    _check_provider_available()
+    key = _geocoder_key()
     q = _norm(raw_address)
-    if not q:
-        return {
-            "status": "not_found",
-            "found": False,
-            "normalized_address": None,
-            "source": None,
-            "lat": None,
-            "lng": None,
-        }
-
-    for item in KAZAN_DEMO_ADDRESSES:
-        if q == _norm(item["normalized_address"]) or q == _norm(item["label"]):
+    source = "external" if key else "demo_directory"
+    items = (
+        _search_2gis(GEOCODER_URL, raw_address.strip(), key, GEOCODER_PAGE_LIMIT, city_id=KAZAN_CITY_ID)
+        if key and q
+        else KAZAN_DEMO_ADDRESSES
+    )
+    for item in items:
+        if q == _norm(item["normalized_address"]) or (not key and q == _norm(item["label"])):
             return {
                 "status": "ok",
                 "found": True,
                 "normalized_address": item["normalized_address"],
-                "source": "demo_directory",
+                "source": source,
                 "lat": item["lat"],
                 "lng": item["lng"],
             }

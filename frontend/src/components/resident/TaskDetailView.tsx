@@ -464,9 +464,16 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
               {task.coordinates && task.coordinates.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-xs font-bold uppercase tracking-wide text-[var(--kzn-muted)]">
-                    Точка на карте Казани
+                    {task.coordinates.length === 1 ? "Точка на карте Казани" : "Места на карте Казани"}
                   </div>
                   <KazanMap tasks={[task]} heightClass="h-[220px]" interactivePopup={false} />
+                  {task.location_type === "multi" && (
+                    <ul className="list-disc space-y-1 pl-5 text-xs text-[var(--kzn-navy)]">
+                      {task.coordinates.filter(({ label }) => label).map(({ label, lat, lng }) => (
+                        <li key={`${lat}:${lng}:${label}`}>{label}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
             </div>

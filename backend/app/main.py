@@ -75,12 +75,14 @@ app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 # ---------- Datetime & Task Validation Helpers ----------
 
 
-def _parse_kazan_datetime(raw: str, field_label: str) -> datetime:
+def _parse_kazan_datetime(raw: str, field_label: str, *, allow_date_only: bool = True) -> datetime:
     value = (raw or "").strip()
     if not value:
         raise HTTPException(status_code=422, detail=f"Поле «{field_label}» обязательно для заполнения.")
     # Date-only backward compatibility (YYYY-MM-DD -> 23:59 Kazan time)
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        if not allow_date_only:
+            raise HTTPException(status_code=422, detail=f"Укажите время в поле «{field_label}».")
         try:
             dt = datetime.strptime(value, "%Y-%m-%d").replace(hour=23, minute=59, tzinfo=KAZAN_TZ)
             return dt
@@ -120,8 +122,8 @@ class PollQuestionInput(BaseModel):
 
 
 class TaskCoordinateInput(BaseModel):
-    lat: float
-    lng: float
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
     label: str = ""
 
 
@@ -140,6 +142,7 @@ class TaskCreate(BaseModel):
     address_raw: str | None = None
     address_normalized: str | None = None
     location_zone: str | None = None
+    location_addresses: list[str] | None = Field(default=None, max_length=10)
     coordinates: list[TaskCoordinateInput] | None = None
 
     schedule_mode: str = "flexible"  # flexible | fixed
@@ -225,7 +228,17 @@ def _get_auto_approve_enabled(db: Session) -> bool:
     return setting is not None and setting.value.lower() == "true"
 
 
-def _validate_and_normalize_task_payload(payload: TaskCreate, is_new: bool) -> dict[str, Any]:
+def _verify_task_address(address: str) -> dict[str, Any]:
+    try:
+        verified = verify_address(address)
+    except AddressDirectoryUnavailableError:
+        raise HTTPException(status_code=503, detail="Справочник временно недоступен") from None
+    if not verified["found"]:
+        raise HTTPException(status_code=422, detail=f"Адрес не найден: {address}")
+    return verified
+
+
+def _validate_and_normalize_task_payload(payload: TaskCreate, previous_task: Task | None = None) -> dict[str, Any]:
     title = payload.title.strip()
     description = payload.description.strip()
     if not title:
@@ -255,33 +268,56 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, is_new: bool) -> d
         candidate = (payload.address_normalized or payload.address_raw or "").strip()
         if not candidate:
             raise HTTPException(status_code=422, detail="Укажите и выберите адрес проведения из подсказок.")
-        try:
-            verified = verify_address(candidate)
-        except AddressDirectoryUnavailableError:
-            raise HTTPException(status_code=503, detail="Справочник временно недоступен")
-        if not verified["found"]:
-            raise HTTPException(status_code=422, detail="Адрес не найден")
+        if (
+            previous_task is not None
+            and previous_task.location_type == "address"
+            and previous_task.address_normalized == candidate
+            and previous_task.address_verified_source
+        ):
+            coordinates_list = _parse_json(previous_task.coordinates_json, [])
+        if coordinates_list:
+            address_normalized = previous_task.address_normalized
+            address_verified_source = previous_task.address_verified_source
+        else:
+            verified = _verify_task_address(candidate)
+            address_normalized = verified["normalized_address"]
+            address_verified_source = verified["source"]
+            coordinates_list = [{
+                "lat": verified["lat"],
+                "lng": verified["lng"],
+                "label": address_normalized,
+            }]
         address_raw = (payload.address_raw or candidate).strip()
-        address_normalized = verified["normalized_address"]
-        address_verified_source = verified["source"]
-        if verified.get("lat") is not None and verified.get("lng") is not None:
-            coordinates_list = [
-                {
-                    "lat": verified["lat"],
-                    "lng": verified["lng"],
-                    "label": verified["normalized_address"],
-                }
-            ]
     elif payload.location_type == "multi":
         zone = (payload.location_zone or "").strip()
-        if not zone:
+        previous_points = (
+            _parse_json(previous_task.coordinates_json, [])
+            if previous_task is not None and previous_task.location_type == "multi"
+            else []
+        )
+        if payload.location_addresses is not None:
+            saved_points = {point.get("label"): point for point in previous_points if point.get("label")}
+            for address in dict.fromkeys(address.strip() for address in payload.location_addresses):
+                if address in saved_points:
+                    coordinates_list.append(saved_points[address])
+                else:
+                    verified = _verify_task_address(address)
+                    coordinates_list.append({
+                        "lat": verified["lat"],
+                        "lng": verified["lng"],
+                        "label": verified["normalized_address"],
+                    })
+        elif payload.coordinates is not None:
+            coordinates_list = [c.model_dump() for c in payload.coordinates]
+        else:
+            coordinates_list = previous_points
+
+        if not zone and not coordinates_list:
             raise HTTPException(
                 status_code=422,
-                detail="Опишите зону или перечислите места в поле «Где можно выполнить задание».",
+                detail="Опишите зону выполнения или добавьте места из справочника.",
             )
-        location_zone = zone
-        if payload.coordinates:
-            coordinates_list = [c.model_dump() for c in payload.coordinates]
+        location_zone = zone or None
     else:
         # online: address and zone are hidden and omitted
         address_raw = None
@@ -296,12 +332,14 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, is_new: bool) -> d
     deadline_source = payload.report_deadline_at or payload.deadline
     if not deadline_source:
         raise HTTPException(status_code=422, detail="Укажите срок выполнения и отправки отчёта.")
-    deadline_dt = _parse_kazan_datetime(deadline_source, "Срок выполнения и отправки отчёта")
+    deadline_dt = _parse_kazan_datetime(
+        deadline_source, "Срок выполнения и отправки отчёта", allow_date_only=not payload.report_deadline_at,
+    )
 
-    if is_new and deadline_dt <= datetime.now(KAZAN_TZ):
+    if deadline_dt <= datetime.now(KAZAN_TZ):
         raise HTTPException(
             status_code=422,
-            detail="Для новой заявки срок выполнения и отправки отчёта должен быть в будущем (часовой пояс Казани, UTC+3).",
+            detail="Срок выполнения и отправки отчёта должен быть в будущем (часовой пояс Казани, UTC+3).",
         )
 
     event_start_iso: str | None = None
@@ -309,16 +347,21 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, is_new: bool) -> d
     if payload.schedule_mode == "fixed":
         if not payload.event_start_at:
             raise HTTPException(status_code=422, detail="Укажите дату и время начала проведения.")
-        start_dt = _parse_kazan_datetime(payload.event_start_at, "Начало проведения")
+        start_dt = _parse_kazan_datetime(payload.event_start_at, "Начало проведения", allow_date_only=False)
         event_start_iso = _format_kazan_iso(start_dt)
         if payload.event_end_at:
-            end_dt = _parse_kazan_datetime(payload.event_end_at, "Окончание проведения")
+            end_dt = _parse_kazan_datetime(payload.event_end_at, "Окончание проведения", allow_date_only=False)
             if end_dt <= start_dt:
                 raise HTTPException(
                     status_code=422,
                     detail="Время окончания проведения должно быть позже времени начала.",
                 )
             event_end_iso = _format_kazan_iso(end_dt)
+            if deadline_dt < end_dt:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Срок отправки отчёта не может быть раньше окончания проведения задания.",
+                )
         if deadline_dt < start_dt:
             raise HTTPException(
                 status_code=422,
@@ -602,7 +645,7 @@ def health():
 
 
 @app.get("/api/addresses/suggest")
-def get_address_suggestions(q: str = Query("")):
+def get_address_suggestions(q: str = Query("", max_length=300)):
     try:
         return suggest_addresses(q)
     except AddressDirectoryUnavailableError:
@@ -881,7 +924,7 @@ def list_participations(resident_id: int = Query(1), db: Session = Depends(get_d
 
 @app.post("/api/tasks", status_code=201)
 def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
-    normalized = _validate_and_normalize_task_payload(payload, is_new=True)
+    normalized = _validate_and_normalize_task_payload(payload)
 
     poll_json = (
         json.dumps([q.model_dump() for q in payload.poll_questions], ensure_ascii=False)
@@ -933,7 +976,7 @@ def update_and_resubmit_task(task_id: int, payload: TaskCreate, db: Session = De
     if task.status == "completed":
         raise HTTPException(status_code=400, detail="Завершённое задание нельзя редактировать.")
 
-    normalized = _validate_and_normalize_task_payload(payload, is_new=False)
+    normalized = _validate_and_normalize_task_payload(payload, previous_task=task)
     for field_name, field_value in normalized.items():
         setattr(task, field_name, field_value)
 

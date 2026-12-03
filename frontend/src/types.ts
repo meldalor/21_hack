@@ -153,6 +153,7 @@ export interface TaskSavePayload {
   address_raw?: string | null;
   address_normalized?: string | null;
   location_zone?: string | null;
+  location_addresses?: string[];
   schedule_mode: ScheduleMode;
   event_start_at?: string | null;
   event_end_at?: string | null;
