@@ -1,0 +1,283 @@
+import json
+import os
+import tempfile
+
+# Use an isolated temporary SQLite database and offline fallback for fast deterministic tests
+_tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+_tmp_db.close()
+os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.name}"
+os.environ["GIGACHAT_AUTH_KEY"] = ""
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.main import app  # noqa: E402
+
+
+def test_full_hackathon_case2_flow():
+    with TestClient(app) as client:
+        # Always start from clean demo seed
+        r = client.post("/api/demo/reset")
+        assert r.status_code == 200
+
+        # 1. Resident sees only approved tasks (id 1, 2, 4); pending task 3 is hidden
+        res_tasks = client.get("/api/tasks", params={"role": "resident"}).json()
+        res_ids = {t["id"] for t in res_tasks}
+        assert {1, 2, 4}.issubset(res_ids)
+        assert 3 not in res_ids
+
+        # 2. Organizer creates a new task -> hidden until moderated -> returned with reason -> fixed -> approved
+        create_resp = client.post(
+            "/api/tasks",
+            json={
+                "organizer_id": 2,
+                "title": "Посадка деревьев в парке Победы",
+                "description": "Весенне-осенняя высадка саженцев вдоль аллеи.",
+                "category": "subbotnik",
+                "conditions": "Посадите саженец и отправьте краткий отчёт с описанием участка.",
+                "points": 20,
+                "deadline": "2026-12-29",
+                "is_one_time": True,
+                "verification_mode": "manual",
+            },
+        )
+        assert create_resp.status_code == 201
+        new_task = create_resp.json()
+        new_task_id = new_task["id"]
+        assert new_task["status"] == "pending_moderation"
+        assert new_task["ai_precheck"] is not None
+        assert len(new_task["ai_precheck"]["trace"]) >= 3
+
+        # Not visible to resident before moderation
+        res_ids = {t["id"] for t in client.get("/api/tasks", params={"role": "resident"}).json()}
+        assert new_task_id not in res_ids
+
+        # Reject without comment -> 400
+        bad_rej = client.patch(f"/api/tasks/{new_task_id}/moderate", json={"decision": "rejected", "comment": ""})
+        assert bad_rej.status_code == 400
+
+        # Moderator returns with reason
+        rej_resp = client.patch(
+            f"/api/tasks/{new_task_id}/moderate",
+            json={"decision": "rejected", "comment": "Уточните точку сбора у входа в парк."},
+        )
+        assert rej_resp.status_code == 200
+        assert rej_resp.json()["status"] == "rejected"
+
+        # Organizer updates & resubmits -> moderator approves -> visible to resident
+        upd_resp = client.put(
+            f"/api/tasks/{new_task_id}",
+            json={
+                "organizer_id": 2,
+                "title": "Посадка деревьев в парке Победы",
+                "description": "Сбор у главного входа в 10:00, инвентарь выдаётся.",
+                "category": "subbotnik",
+                "conditions": "Посадите саженец и отправьте краткий отчёт с описанием участка.",
+                "points": 20,
+                "deadline": "2026-12-29",
+                "is_one_time": True,
+                "verification_mode": "manual",
+            },
+        )
+        assert upd_resp.status_code == 200
+        assert upd_resp.json()["status"] == "pending_moderation"
+
+        app_resp = client.patch(
+            f"/api/tasks/{new_task_id}/moderate",
+            json={"decision": "approved", "comment": "Отлично, согласовано."},
+        )
+        assert app_resp.status_code == 200
+        res_ids = {t["id"] for t in client.get("/api/tasks", params={"role": "resident"}).json()}
+        assert new_task_id in res_ids
+
+        # 3. Subbotnik (+25): incomplete report is auto-returned for revision without bothering organizer
+        incomplete = client.post(
+            "/api/tasks/1/submit",
+            data={"resident_id": "1", "report_text": "был"},
+        )
+        assert incomplete.status_code == 201
+        inc_body = incomplete.json()
+        assert inc_body["submission"]["status"] == "needs_revision"
+        assert inc_body["submission"]["auto_processed"] is True
+        assert inc_body["points_awarded"] == 0
+        assert inc_body["new_balance"] == 0
+
+        # Valid report with photo -> goes to organizer -> organizer approves -> +25 points
+        sample_photo = b"\x89PNG\r\n\x1a\nfake-image-bytes-kazan-park-2026"
+        valid_sub = client.post(
+            "/api/tasks/1/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Принял участие в субботнике в парке Горького, убрал листву и мусор вдоль центральной аллеи.",
+            },
+            files={"photo": ("park.png", sample_photo, "image/png")},
+        )
+        assert valid_sub.status_code == 201
+        sub_id = valid_sub.json()["submission"]["id"]
+        assert valid_sub.json()["submission"]["status"] == "pending_organizer"
+        assert valid_sub.json()["submission"]["photo_hash"] is not None
+
+        review_ok = client.patch(
+            f"/api/submissions/{sub_id}/review",
+            json={"decision": "approved", "comment": "Спасибо за участие!"},
+        )
+        assert review_ok.status_code == 200
+        assert review_ok.json()["points_awarded"] == 25
+        assert review_ok.json()["resident_balance"] == 25
+
+        # Duplicate photo upload -> caught by SHA-256 anti-fraud -> escalated to moderator
+        dup_photo_sub = client.post(
+            "/api/tasks/1/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Отправляю ещё один подробный отчёт по уборке парка имени Горького сегодня.",
+            },
+            files={"photo": ("park_copy.png", sample_photo, "image/png")},
+        )
+        assert dup_photo_sub.status_code == 201
+        assert dup_photo_sub.json()["submission"]["status"] == "escalated_moderator"
+        assert dup_photo_sub.json()["submission"]["duplicate_flag"] is True
+
+        # Repeat submission on one-time task with unique text -> even if approved, NO double points!
+        repeat_sub = client.post(
+            "/api/tasks/1/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Дополнительный повторный отчёт об участии в субботнике в парке Горького.",
+            },
+        )
+        assert repeat_sub.status_code == 201
+        repeat_id = repeat_sub.json()["submission"]["id"]
+        review_repeat = client.patch(
+            f"/api/submissions/{repeat_id}/review",
+            json={"decision": "approved", "comment": ""},
+        )
+        assert review_repeat.status_code == 200
+        assert review_repeat.json()["points_awarded"] == 0
+        assert review_repeat.json()["resident_balance"] == 25
+
+        # 4. Embedded mini-poll (+5): incomplete fails; complete auto-approves; repeat gives 0
+        bad_poll = client.post(
+            "/api/tasks/2/submit",
+            data={"resident_id": "1", "poll_answers": json.dumps({"q1": "Парк Урам"})},
+        )
+        assert bad_poll.status_code == 201
+        assert bad_poll.json()["submission"]["status"] == "needs_revision"
+        assert bad_poll.json()["points_awarded"] == 0
+
+        good_poll = client.post(
+            "/api/tasks/2/submit",
+            data={
+                "resident_id": "1",
+                "poll_answers": json.dumps(
+                    {
+                        "q1": "Парк Урам",
+                        "q2": "Велодорожки и парковки",
+                        "q3": "5 — отлично",
+                    }
+                ),
+            },
+        )
+        assert good_poll.status_code == 201
+        assert good_poll.json()["submission"]["status"] == "approved"
+        assert good_poll.json()["submission"]["auto_processed"] is True
+        assert good_poll.json()["points_awarded"] == 5
+        assert good_poll.json()["new_balance"] == 30
+
+        # Repeat poll -> still 30 points
+        repeat_poll = client.post(
+            "/api/tasks/2/submit",
+            data={
+                "resident_id": "1",
+                "poll_answers": json.dumps(
+                    {
+                        "q1": "Парк Урам",
+                        "q2": "Велодорожки и парковки",
+                        "q3": "5 — отлично",
+                    }
+                ),
+            },
+        )
+        assert repeat_poll.status_code == 201
+        assert repeat_poll.json()["points_awarded"] == 0
+        assert repeat_poll.json()["new_balance"] == 30
+
+        # 5. Redeem 25 points for coffee reward -> balance becomes 5, promo & QR saved
+        redeem_ok = client.post("/api/rewards/1/redeem", json={"user_id": 1})
+        assert redeem_ok.status_code == 200
+        assert redeem_ok.json()["new_balance"] == 5
+        assert redeem_ok.json()["remaining_stock"] == 4
+        assert redeem_ok.json()["user_reward"]["promo_code"].startswith("KZN-BAUMAN-")
+
+        # Insufficient balance (40 points needed, 5 available) -> 400, balance unchanged
+        redeem_poor = client.post("/api/rewards/2/redeem", json={"user_id": 1})
+        assert redeem_poor.status_code == 400
+
+        # Out of stock (stock == 0) -> 400, balance unchanged
+        redeem_oos = client.post("/api/rewards/3/redeem", json={"user_id": 1})
+        assert redeem_oos.status_code == 400
+
+        profile = client.get("/api/users/1/profile").json()
+        assert profile["user"]["points_balance"] == 5
+        assert len(profile["rewards"]) == 1
+
+        # 6. Offline one-time code flow: approve task 3 -> bad code rejected -> valid code auto-approved -> reuse rejected
+        client.patch("/api/tasks/3/moderate", json={"decision": "approved", "comment": "Ок"})
+        bad_code = client.post(
+            "/api/tasks/3/submit",
+            data={"resident_id": "1", "submitted_code": "WRONG-999"},
+        )
+        assert bad_code.json()["submission"]["status"] == "rejected"
+
+        ok_code = client.post(
+            "/api/tasks/3/submit",
+            data={"resident_id": "1", "submitted_code": "KZN-RUN-101"},
+        )
+        assert ok_code.json()["submission"]["status"] == "approved"
+        assert ok_code.json()["points_awarded"] == 30
+        assert ok_code.json()["new_balance"] == 35
+
+        reused_code = client.post(
+            "/api/tasks/3/submit",
+            data={"resident_id": "1", "submitted_code": "KZN-RUN-101"},
+        )
+        assert reused_code.json()["submission"]["status"] == "rejected"
+        assert reused_code.json()["submission"]["ai_verdict"] == "code_already_used"
+
+        # 7. AI-assisted task auto-approval (task 4)
+        ai_sub = client.post(
+            "/api/tasks/4/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Проверил освещение и состояние скамеек во дворе у дома на ул. Пушкина: все фонари горят, две скамейки в хорошем состоянии.",
+            },
+        )
+        assert ai_sub.status_code == 201
+        assert ai_sub.json()["submission"]["status"] == "approved"
+        assert ai_sub.json()["submission"]["auto_processed"] is True
+        assert ai_sub.json()["points_awarded"] == 15
+
+        # 8. Auto-approve safe tasks toggle for moderator
+        client.patch("/api/settings/auto-approve", json={"enabled": True})
+        auto_task = client.post(
+            "/api/tasks",
+            json={
+                "organizer_id": 2,
+                "title": "Экологический сбор батареек в библиотеке",
+                "description": "Принесите использованные батарейки в пункт приёма.",
+                "category": "subbotnik",
+                "conditions": "Сдайте батарейки в контейнер и напишите краткий отчёт с адресом пункта.",
+                "points": 15,
+                "deadline": "2026-12-30",
+                "is_one_time": True,
+                "verification_mode": "ai_assist",
+            },
+        )
+        assert auto_task.status_code == 201
+        assert auto_task.json()["status"] == "approved"
+        assert auto_task.json()["auto_moderated"] is True
+
+        # 9. Moderation stats reflect automation & caught duplicates
+        stats = client.get("/api/stats").json()
+        assert stats["total_submissions"] >= 9
+        assert stats["automation_rate_percent"] >= 50
+        assert stats["duplicates_caught"] >= 2
