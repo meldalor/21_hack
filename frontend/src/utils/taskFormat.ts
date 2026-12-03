@@ -71,6 +71,53 @@ export function formatDuration(minutes: number | null | undefined): string | nul
   return rem === 0 ? `~${hours} ч.` : `~${hours} ч. ${rem} мин.`;
 }
 
+export function formatDurationHuman(minutes: number | null | undefined): string | null {
+  if (!minutes || minutes <= 0) return null;
+  if (minutes === 60) return "Займёт около часа";
+  if (minutes < 60) return `Займёт около ${minutes} мин.`;
+  const hours = Math.floor(minutes / 60);
+  const rem = minutes % 60;
+  return rem === 0 ? `Займёт около ${hours} ч.` : `Займёт около ${hours} ч. ${rem} мин.`;
+}
+
+export function formatPointsLabel(points: number): string {
+  const abs = Math.abs(points) % 100;
+  const last = abs % 10;
+  if (abs >= 11 && abs <= 19) return `${points} баллов`;
+  if (last === 1) return `${points} балл`;
+  if (last >= 2 && last <= 4) return `${points} балла`;
+  return `${points} баллов`;
+}
+
+export function formatShortLocation(task: Task): string {
+  if (task.location_type === "online") return "Онлайн";
+  if (task.location_type === "multi") {
+    return task.location_zone || "В нескольких местах";
+  }
+  const raw = task.address_normalized || task.address_raw || "По адресу";
+  return raw.replace(/^г\.\s*Казань,\s*/i, "");
+}
+
+export function formatStartTimeHuman(task: Task): string {
+  if (task.schedule_mode === "fixed" && task.event_start_at) {
+    const start = splitIsoToDateAndTime(task.event_start_at);
+    const startDateFmt = formatKazanDateTime(task.event_start_at);
+    if (task.event_end_at) {
+      const end = splitIsoToDateAndTime(task.event_end_at);
+      if (start.date === end.date) {
+        return `Начало ${startDateFmt}, окончание в ${end.time} (Казань, UTC+3)`;
+      }
+      return `Начало ${startDateFmt}, окончание ${formatKazanDateTime(task.event_end_at)} (Казань, UTC+3)`;
+    }
+    return `Начало ${startDateFmt} (Казань, UTC+3)`;
+  }
+  return "В любое время до дедлайна";
+}
+
+export function formatReportAcceptHuman(task: Task): string {
+  return `Отчёт принимается до ${formatKazanDateTime(task.report_deadline_at)} (Казань, UTC+3)`;
+}
+
 export function formatVerificationMode(mode: string): string {
   switch (mode) {
     case "manual":

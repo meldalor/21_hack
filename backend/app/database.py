@@ -18,6 +18,7 @@ _TASK_MIGRATION_COLUMNS: dict[str, str] = {
     "address_normalized": "VARCHAR(300)",
     "address_verified_source": "VARCHAR(32)",
     "location_zone": "TEXT",
+    "coordinates_json": "TEXT",
     "schedule_mode": "VARCHAR(16) NOT NULL DEFAULT 'flexible'",
     "event_start_at": "VARCHAR(32)",
     "event_end_at": "VARCHAR(32)",

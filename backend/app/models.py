@@ -9,6 +9,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     and_,
 )
 from sqlalchemy.orm import relationship
@@ -45,6 +46,7 @@ class Task(Base):
     address_normalized = Column(String(300), nullable=True)
     address_verified_source = Column(String(32), nullable=True)  # demo_directory | external
     location_zone = Column(Text, nullable=True)
+    coordinates_json = Column(Text, nullable=True)  # JSON list of {lat, lng, label}
 
     schedule_mode = Column(String(16), nullable=False, default="flexible")  # flexible | fixed
     event_start_at = Column(String(32), nullable=True)
@@ -80,6 +82,24 @@ class Task(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     organizer = relationship("User", foreign_keys=[organizer_id])
+
+
+class TaskParticipation(Base):
+    __tablename__ = "task_participations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False, index=True)
+    resident_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    status = Column(String(32), nullable=False, default="in_progress")  # in_progress | cancelled
+    started_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    task = relationship("Task", foreign_keys=[task_id])
+    resident = relationship("User", foreign_keys=[resident_id])
+
+    __table_args__ = (
+        UniqueConstraint("resident_id", "task_id", name="uq_resident_task_participation"),
+    )
 
 
 class Submission(Base):

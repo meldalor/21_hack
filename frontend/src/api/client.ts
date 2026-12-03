@@ -1,6 +1,8 @@
 import type {
   AddressSuggestResponse,
   ModerationStats,
+  ParticipationItem,
+  ParticipationsResponse,
   Reward,
   Role,
   Submission,
@@ -52,6 +54,24 @@ export const api = {
     if (typeof organizerId === "number") params.set("organizer_id", String(organizerId));
     return request<Task[]>(`/api/tasks?${params.toString()}`);
   },
+
+  getTaskDetail: (taskId: number, residentId = 1) =>
+    request<{ task: Task; participation: ParticipationItem | null }>(
+      `/api/tasks/${taskId}?resident_id=${residentId}`
+    ),
+
+  startTask: (taskId: number, residentId = 1) =>
+    request<{ participation: ParticipationItem; already_started: boolean }>(
+      `/api/tasks/${taskId}/start`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resident_id: residentId }),
+      }
+    ),
+
+  getParticipations: (residentId = 1) =>
+    request<ParticipationsResponse>(`/api/participations?resident_id=${residentId}`),
 
   createTask: (payload: TaskSavePayload) =>
     request<Task>("/api/tasks", {
