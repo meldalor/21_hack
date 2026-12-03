@@ -25,16 +25,6 @@ LOW_EFFORT_PATTERNS = {
     "+",
 }
 
-SPAM_KEYWORDS = (
-    "казино",
-    "крипто",
-    "ставк",
-    "кредит без",
-    "купите прямо сейчас",
-    "паспорт",
-    "снилс",
-)
-
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PHONE_RE = re.compile(r"(?<!\d)(?:\+7|8)[\s\-()]*(?:\d[\s\-()]*){10}(?!\d)")
 SNILS_RE = re.compile(r"\b\d{3}-\d{3}-\d{3}\s\d{2}\b")
@@ -42,15 +32,12 @@ PASSPORT_RE = re.compile(r"\b\d{4}\s+\d{6}\b")
 
 
 def find_prohibited_content(text: str | None) -> str | None:
+    """Block only direct personal data (phone, e-mail, SNILS, passport number) before calling external LLM."""
     raw = (text or "").strip()
     if not raw:
         return None
-    lowered = raw.lower()
-    found_spam = [kw for kw in SPAM_KEYWORDS if kw in lowered]
-    if found_spam:
-        return f"Обнаружены недопустимые слова или запрос ПДн: {', '.join(found_spam)}."
     if EMAIL_RE.search(raw) or PHONE_RE.search(raw) or SNILS_RE.search(raw) or PASSPORT_RE.search(raw):
-        return "Не указывайте персональные данные (телефон, e-mail, паспорт, СНИЛС)."
+        return "Не указывайте персональные данные (телефон, e-mail, номер паспорта, СНИЛС)."
     return None
 
 

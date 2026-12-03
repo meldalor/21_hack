@@ -209,7 +209,7 @@ def test_pre_submission_validation_blocks_invalid_tasks_and_reports(manual_park_
         assert client.post("/api/tasks", json={**base_task, "steps_instructions": "Сделай"}).status_code == 422
         assert client.post("/api/tasks", json={**base_task, "criteria": ["Ок"]}).status_code == 422
 
-        # Task pre-validation: personal data and spam blocked before saving
+        # Task pre-validation: direct personal data blocked before saving/LLM
         assert (
             client.post("/api/tasks", json={**base_task, "description": "Пишите на почту test@example.com для деталей."}).status_code
             == 422
@@ -218,10 +218,22 @@ def test_pre_submission_validation_blocks_invalid_tasks_and_reports(manual_park_
             client.post("/api/tasks", json={**base_task, "participant_note": "Звоните +7 (999) 123-45-67 на входе."}).status_code
             == 422
         )
-        assert (
-            client.post("/api/tasks", json={**base_task, "title": "Реклама онлайн казино Казани"}).status_code
-            == 422
+        # Normal civic phrasing ("выставка", "паспорт брать не нужно") is NOT false-blocked by stop-words
+        civic_ok = client.post(
+            "/api/tasks",
+            json={
+                **base_task,
+                "title": "Посетите выставку в музее Казани",
+                "participant_note": "Вход свободный, паспорт брать не нужно.",
+            },
         )
+        assert civic_ok.status_code == 201
+
+        # Semantic spam/ad is flagged by moderation agent (not brittle stop-word form block)
+        spam_task = client.post("/api/tasks", json={**base_task, "title": "Реклама онлайн казино Казани"})
+        assert spam_task.status_code == 201
+        assert spam_task.json()["ai_precheck"]["verdict"] == "needs_fix"
+        assert spam_task.json()["ai_precheck"]["risk_level"] == "high"
 
         # Task pre-validation: poll requires valid question and >= 2 unique options; code requires unique >=3 char codes
         assert (
@@ -338,7 +350,7 @@ def test_agent_decomposition_checks_for_tasks_and_reports():
             "/api/tasks/4/submit",
             data={
                 "resident_id": "1",
-                "report_text": "Проверил освещение и скамейки во дворе на ул. Пушкина 12: все фонари горят, скамейки исправны.",
+                "report_text": "Проверил дорожки в парке имени Горького после снегопада: главная аллея расчищена полностью, у входа есть небольшая наледь.",
             },
         )
         assert sub_resp.status_code == 201

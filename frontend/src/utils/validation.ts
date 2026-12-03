@@ -21,16 +21,6 @@ export const LOW_EFFORT_PATTERNS = new Set([
   "+",
 ]);
 
-export const SPAM_KEYWORDS = [
-  "казино",
-  "крипто",
-  "ставк",
-  "кредит без",
-  "купите прямо сейчас",
-  "паспорт",
-  "снилс",
-];
-
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/;
 const PHONE_RE = /(?<!\d)(?:\+7|8)[\s\-()]*(?:\d[\s\-()]*){10}(?!\d)/;
 const SNILS_RE = /\b\d{3}-\d{3}-\d{3}\s\d{2}\b/;
@@ -39,13 +29,8 @@ const PASSPORT_RE = /\b\d{4}\s+\d{6}\b/;
 export function findProhibitedContent(text: string | null | undefined): string | null {
   const raw = (text ?? "").trim();
   if (!raw) return null;
-  const lowered = raw.toLowerCase();
-  const foundSpam = SPAM_KEYWORDS.filter((kw) => lowered.includes(kw));
-  if (foundSpam.length > 0) {
-    return `Обнаружены недопустимые слова или запрос ПДн: ${foundSpam.join(", ")}.`;
-  }
   if (EMAIL_RE.test(raw) || PHONE_RE.test(raw) || SNILS_RE.test(raw) || PASSPORT_RE.test(raw)) {
-    return "Не указывайте персональные данные (телефон, e-mail, паспорт, СНИЛС).";
+    return "Не указывайте персональные данные (телефон, e-mail, номер паспорта, СНИЛС).";
   }
   return null;
 }

@@ -16,9 +16,11 @@ from app.models import PointTransaction, Submission, Task
 from app.validation import (
     LOW_EFFORT_PATTERNS,
     MIN_REPORT_LENGTH,
-    SPAM_KEYWORDS,
     find_prohibited_content,
 )
+
+# Used ONLY in offline local_fallback when GigaChat API is unavailable (narrow unambiguous phrases)
+OFFLINE_SPAM_PHRASES = ("онлайн казино", "ставки на спорт", "букмекер", "криптобирж", "кредит без проверки")
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
@@ -256,9 +258,9 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
     t2 = time.perf_counter()
     combined = f"{task.title} {task.description} {task.conditions} {task.steps_instructions}"
     prohibited_err = find_prohibited_content(combined)
-    found_spam = [kw for kw in SPAM_KEYWORDS if kw in combined.lower()]
     if prohibited_err:
         issues.append(prohibited_err)
+    found_offline_spam = [kw for kw in OFFLINE_SPAM_PHRASES if kw in combined.lower()]
 
     pts_status, pts_detail = _check_points_reasonableness(task)
     criteria_list = _extract_task_criteria(task)
@@ -305,11 +307,15 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
         },
         {
             "label": "Согласованность и регламент",
-            "status": "fail" if prohibited_err else ("warn" if issues else "pass"),
+            "status": "fail" if (prohibited_err or found_offline_spam) else ("warn" if issues else "pass"),
             "detail": (
                 prohibited_err
                 if prohibited_err
-                else ("Есть системные замечания к параметрам заявки." if issues else "Противоречий, рекламы и запроса ПДн не выявлено.")
+                else (
+                    f"Обнаружены признаки рекламы/спама: {', '.join(found_offline_spam)}."
+                    if found_offline_spam
+                    else ("Есть системные замечания к параметрам заявки." if issues else "Противоречий, рекламы и запроса ПДн не выявлено.")
+                )
             ),
         },
     ]
@@ -325,7 +331,10 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
         suggested_comment = str(llm_data.get("suggested_comment", ""))
     else:
         source = "local_fallback"
+        if found_offline_spam:
+            issues.append(f"Признаки рекламы/спама: {', '.join(found_offline_spam)}.")
         aspect_checks = fallback_aspects
+        has_fail_aspect = bool(prohibited_err or found_offline_spam)
         verdict = "needs_fix" if issues else "approve"
         confidence = 0.91 if not issues else 0.86
         if issues:
@@ -349,7 +358,7 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
         }
     )
 
-    risk_level = "high" if found_spam else ("medium" if (issues or pts_status == "warn" or verdict == "needs_fix") else "low")
+    risk_level = "high" if (has_fail_aspect or found_offline_spam) else ("medium" if (issues or pts_status == "warn" or verdict == "needs_fix") else "low")
     return {
         "verdict": verdict,
         "confidence": round(confidence, 2),
