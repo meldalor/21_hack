@@ -481,6 +481,7 @@ def _compute_participation_view(db: Session, participation: TaskParticipation) -
     deadline_dt = _parse_kazan_datetime(deadline_raw, "Срок выполнения")
     now_kzn = datetime.now(KAZAN_TZ)
     is_past_deadline = now_kzn > deadline_dt
+    is_closed = is_past_deadline or task.status == "completed"
 
     if participation.status == "cancelled":
         bucket = "archive"
@@ -500,7 +501,7 @@ def _compute_participation_view(db: Session, participation: TaskParticipation) -
     elif (latest_sub and latest_sub.status == "approved") or (task.is_one_time and points_awarded > 0):
         bucket = "archive"
         effective_status = "approved"
-        can_submit = (not task.is_one_time) and (not is_past_deadline)
+        can_submit = (not task.is_one_time) and (not is_closed)
         ref_dt = _utc_to_kazan(latest_sub.updated_at if latest_sub else participation.updated_at)
         relevant_date = ref_dt.isoformat(timespec="minutes")
         sort_ts = ref_dt.timestamp()
@@ -512,7 +513,7 @@ def _compute_participation_view(db: Session, participation: TaskParticipation) -
         relevant_date = upd_kzn.isoformat(timespec="minutes")
         sort_ts = upd_kzn.timestamp()
     elif latest_sub and latest_sub.status == "needs_revision":
-        if is_past_deadline:
+        if is_closed:
             bucket = "archive"
             effective_status = "expired"
             can_submit = False
@@ -525,7 +526,7 @@ def _compute_participation_view(db: Session, participation: TaskParticipation) -
             relevant_date = _format_kazan_iso(deadline_dt)
             sort_ts = deadline_dt.timestamp()
     else:
-        if is_past_deadline:
+        if is_closed:
             bucket = "archive"
             effective_status = "expired"
             can_submit = False
@@ -693,6 +694,7 @@ def list_tasks(
     role: str = Query("resident"),
     status: str | None = Query(None),
     organizer_id: int | None = Query(None),
+    resident_id: int | None = Query(None),
     db: Session = Depends(get_db),
 ):
     query = db.query(Task)
@@ -703,7 +705,44 @@ def list_tasks(
             query = query.filter(Task.status == status)
         if organizer_id is not None:
             query = query.filter(Task.organizer_id == organizer_id)
+
     tasks = query.order_by(Task.id.desc()).all()
+
+    if role == "resident":
+        now_kzn = datetime.now(KAZAN_TZ)
+        participated_task_ids: set[int] = set()
+        awarded_task_ids: set[int] = set()
+        if resident_id is not None:
+            parts = (
+                db.query(TaskParticipation.task_id)
+                .filter(TaskParticipation.resident_id == resident_id)
+                .all()
+            )
+            participated_task_ids = {row[0] for row in parts}
+            txs = (
+                db.query(PointTransaction.task_id)
+                .filter(
+                    PointTransaction.user_id == resident_id,
+                    PointTransaction.task_id.isnot(None),
+                    PointTransaction.delta > 0,
+                )
+                .all()
+            )
+            awarded_task_ids = {row[0] for row in txs if row[0] is not None}
+
+        available: list[Task] = []
+        for t in tasks:
+            deadline_dt = _parse_kazan_datetime(t.report_deadline_at or t.deadline, "Срок выполнения")
+            if now_kzn > deadline_dt:
+                continue
+            if resident_id is not None:
+                if t.id in participated_task_ids:
+                    continue
+                if t.is_one_time and t.id in awarded_task_ids:
+                    continue
+            available.append(t)
+        tasks = available
+
     include_codes = role in ("organizer", "moderator")
     return [_serialize_task(t, include_codes=include_codes) for t in tasks]
 
@@ -746,6 +785,8 @@ def start_task_participation(task_id: int, payload: StartTaskRequest, db: Sessio
     task = db.query(Task).filter(Task.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Задание не найдено")
+    if task.status == "completed":
+        raise HTTPException(status_code=400, detail="Задание завершено организатором.")
     if task.status != "approved":
         raise HTTPException(status_code=400, detail="Задание ещё не опубликовано и недоступно для участия.")
 
@@ -889,6 +930,8 @@ def update_and_resubmit_task(task_id: int, payload: TaskCreate, db: Session = De
     task = db.query(Task).filter(Task.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Задание не найдено")
+    if task.status == "completed":
+        raise HTTPException(status_code=400, detail="Завершённое задание нельзя редактировать.")
 
     normalized = _validate_and_normalize_task_payload(payload, is_new=False)
     for field_name, field_value in normalized.items():
@@ -907,6 +950,17 @@ def update_and_resubmit_task(task_id: int, payload: TaskCreate, db: Session = De
 
     precheck = run_task_premoderation(db, task)
     task.ai_precheck_json = json.dumps(precheck, ensure_ascii=False)
+    db.commit()
+    db.refresh(task)
+    return _serialize_task(task, include_codes=True)
+
+
+@app.patch("/api/tasks/{task_id}/complete")
+def complete_task(task_id: int, db: Session = Depends(get_db)):
+    task = db.query(Task).filter(Task.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Задание не найдено")
+    task.status = "completed"
     db.commit()
     db.refresh(task)
     return _serialize_task(task, include_codes=True)
@@ -947,6 +1001,8 @@ async def submit_task_report(
     task = db.query(Task).filter(Task.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Задание не найдено")
+    if task.status == "completed":
+        raise HTTPException(status_code=400, detail="Задание завершено организатором.")
     if task.status != "approved":
         raise HTTPException(status_code=400, detail="Задание не прошло модерацию и недоступно для выполнения")
 
@@ -1064,10 +1120,13 @@ def review_submission(submission_id: int, payload: SubmissionReviewRequest, db: 
     sub = db.query(Submission).filter(Submission.id == submission_id).first()
     if not sub:
         raise HTTPException(status_code=404, detail="Отчёт не найден")
-    if payload.decision not in ("approved", "needs_revision", "rejected"):
-        raise HTTPException(status_code=400, detail="Допустимые решения: approved, needs_revision, rejected")
-    if payload.decision in ("needs_revision", "rejected") and not payload.comment.strip():
-        raise HTTPException(status_code=400, detail="При возврате или отклонении укажите причину")
+    if payload.decision not in ("approved", "needs_revision", "rejected", "escalated_moderator"):
+        raise HTTPException(
+            status_code=400,
+            detail="Допустимые решения: approved, needs_revision, rejected, escalated_moderator",
+        )
+    if payload.decision in ("needs_revision", "rejected", "escalated_moderator") and not payload.comment.strip():
+        raise HTTPException(status_code=400, detail="Укажите причину решения")
 
     sub.status = payload.decision
     points_awarded = 0
@@ -1081,6 +1140,8 @@ def review_submission(submission_id: int, payload: SubmissionReviewRequest, db: 
             sub.reviewer_comment = award_message
         else:
             sub.reviewer_comment = f"Подтверждено организатором. {award_message}"
+    elif payload.decision == "escalated_moderator":
+        sub.reviewer_comment = f"Передано организатором модератору: {payload.comment.strip()}"
     else:
         sub.reviewer_comment = payload.comment.strip()
 

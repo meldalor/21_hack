@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 from dotenv import load_dotenv
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from app.models import PointTransaction, Submission, Task
@@ -478,16 +479,30 @@ def run_submission_verification(
     )
 
     # Step 3: anti-fraud duplicate detection (SHA-256 photo hash & identical report text)
+    # Exclude resident's own previous report on the same task that was returned for revision (needs_revision)
     t2 = time.perf_counter()
     dup_reason = None
     if photo_hash:
-        dup_photo = db.query(Submission).filter(Submission.photo_hash == photo_hash).first()
+        dup_photo = (
+            db.query(Submission)
+            .filter(
+                Submission.photo_hash == photo_hash,
+                ~and_(
+                    Submission.resident_id == resident_id,
+                    Submission.task_id == task.id,
+                    Submission.status == "needs_revision",
+                ),
+            )
+            .first()
+        )
         if dup_photo:
             dup_reason = f"Фотография полностью совпадает (SHA-256) с ранее отправленным отчётом #{dup_photo.id}."
     if not dup_reason and len(cleaned_text) >= 25:
         norm_text = re.sub(r"\s+", " ", cleaned_text.lower())
         prev_subs = db.query(Submission).filter(Submission.task_id == task.id).all()
         for prev in prev_subs:
+            if prev.resident_id == resident_id and prev.status == "needs_revision":
+                continue
             prev_norm = re.sub(r"\s+", " ", (prev.report_text or "").strip().lower())
             if prev_norm == norm_text:
                 dup_reason = f"Текст отчёта полностью дублирует ранее отправленный отчёт #{prev.id}."
@@ -504,11 +519,11 @@ def run_submission_verification(
             }
         )
         return {
-            "status": "escalated_moderator",
+            "status": "pending_organizer",
             "ai_verdict": "duplicate_detected",
             "ai_confidence": 0.25,
-            "ai_summary": f"Подозрение на повтор/дубль: {dup_reason}",
-            "reviewer_comment": f"Направлено модератору на проверку: {dup_reason}",
+            "ai_summary": f"Подозрение на повтор/дубль: {dup_reason} Проверьте отчёт или передайте модератору как спорный случай.",
+            "reviewer_comment": None,
             "auto_processed": False,
             "duplicate_flag": True,
             "already_awarded": already_awarded,
@@ -573,7 +588,7 @@ def run_submission_verification(
         }
     )
 
-    # Step 5: routing decision
+    # Step 5: routing decision — all human-review reports go to the task organizer first
     if task.verification_mode == "ai_assist":
         if verdict == "approve" and confidence >= 0.85:
             final_status = "approved"
@@ -587,14 +602,10 @@ def run_submission_verification(
             final_status = "needs_revision"
             auto_processed = True
             comment = f"Возвращено на доработку ИИ-агентом: {reasoning}"
-        elif confidence < 0.6:
-            final_status = "escalated_moderator"
-            auto_processed = False
-            comment = f"Спорный случай (уверенность {int(confidence * 100)}%) — направлен модератору."
         else:
             final_status = "pending_organizer"
             auto_processed = False
-            comment = f"Направлено организатору с рекомендацией ИИ ({int(confidence * 100)}%): {reasoning}"
+            comment = None
     else:
         final_status = "pending_organizer"
         auto_processed = False
