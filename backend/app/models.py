@@ -38,14 +38,41 @@ class Task(Base):
     title = Column(String(200), nullable=False)
     description = Column(Text, nullable=False, default="")
     category = Column(String(64), nullable=False, default="subbotnik")
-    conditions = Column(Text, nullable=False)
-    points = Column(Integer, nullable=False)
+
+    # Место и время
+    location_type = Column(String(16), nullable=False, default="online")  # address | multi | online
+    address_raw = Column(String(300), nullable=True)
+    address_normalized = Column(String(300), nullable=True)
+    address_verified_source = Column(String(32), nullable=True)  # demo_directory | external
+    location_zone = Column(Text, nullable=True)
+
+    schedule_mode = Column(String(16), nullable=False, default="flexible")  # flexible | fixed
+    event_start_at = Column(String(32), nullable=True)
+    event_end_at = Column(String(32), nullable=True)
+    report_deadline_at = Column(String(32), nullable=True)
     deadline = Column(String(32), nullable=False)
+    duration_minutes = Column(Integer, nullable=True)
+    max_participants = Column(Integer, nullable=True)
+
+    # Порядок выполнения и критерии
+    steps_instructions = Column(Text, nullable=False, default="")
+    training_material = Column(Text, nullable=True)
+    conditions = Column(Text, nullable=False)
+    criteria_json = Column(Text, nullable=True)
+
+    # Подтверждение и баллы
+    points = Column(Integer, nullable=False)
     is_one_time = Column(Boolean, default=True, nullable=False)
     requires_photo = Column(Boolean, default=False, nullable=False)
+    photo_requirement_note = Column(Text, nullable=True)
     verification_mode = Column(String(32), nullable=False, default="manual")  # manual | poll | code | ai_assist
     poll_questions_json = Column(Text, nullable=True)
     offline_codes_json = Column(Text, nullable=True)
+
+    # Дополнительно
+    participant_note = Column(Text, nullable=True)
+
+    # Модерация
     status = Column(String(32), nullable=False, default="pending_moderation")  # pending_moderation | approved | rejected
     moderation_comment = Column(Text, nullable=True)
     ai_precheck_json = Column(Text, nullable=True)

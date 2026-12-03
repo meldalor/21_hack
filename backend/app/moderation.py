@@ -3,7 +3,7 @@ import os
 import re
 import time
 import uuid
-from datetime import date
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -14,6 +14,7 @@ from app.models import PointTransaction, Submission, Task
 
 load_dotenv()
 
+KAZAN_TZ = timezone(timedelta(hours=3))
 MIN_REPORT_LENGTH = 20
 LOW_EFFORT_PATTERNS = {
     "ок",
@@ -117,20 +118,34 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
     trace: list[dict[str, Any]] = []
     issues: list[str] = []
 
-    # Step 1: check required fields, points, deadline, mode payload
+    # Step 1: check required fields, points (1..10000), deadline, location, criteria
     t0 = time.perf_counter()
     if len((task.title or "").strip()) < 5:
-        issues.append("Слишком короткое название задания (минимум 5 символов).")
-    if len((task.conditions or "").strip()) < 15:
-        issues.append("Условия подтверждения описаны слишком кратко (минимум 15 символов).")
-    if task.points <= 0 or task.points > 500:
-        issues.append("Количество баллов должно быть в диапазоне от 1 до 500.")
+        issues.append("Слишком короткое название задания (рекомендуется от 5 символов).")
+    if len((task.description or "").strip()) < 10:
+        issues.append("Описание и цель задания стоит раскрыть подробнее.")
+    if len((task.steps_instructions or "").strip()) < 10:
+        issues.append("Порядок выполнения («Как выполнить задание») слишком краткий.")
+
     try:
-        deadline_date = date.fromisoformat(task.deadline)
-        if deadline_date < date(2026, 12, 1):
-            issues.append("Срок выполнения задания уже истёк.")
+        criteria = json.loads(task.criteria_json or "[]")
+    except json.JSONDecodeError:
+        criteria = []
+    if not criteria and len((task.conditions or "").strip()) < 15:
+        issues.append("Условия выполнения и критерии проверки описаны слишком кратко.")
+
+    if task.points < 1 or task.points > 10000:
+        issues.append("Количество баллов должно быть целым числом от 1 до 10 000.")
+
+    deadline_raw = task.report_deadline_at or task.deadline
+    try:
+        parsed_dt = datetime.fromisoformat(deadline_raw)
+        if parsed_dt.tzinfo is None:
+            parsed_dt = parsed_dt.replace(tzinfo=KAZAN_TZ)
+        if parsed_dt < datetime.now(KAZAN_TZ):
+            issues.append("Срок выполнения и отправки отчёта уже прошёл (время Казани, UTC+3).")
     except ValueError:
-        issues.append("Некорректный формат срока (ожидается YYYY-MM-DD).")
+        issues.append("Некорректный формат срока отправки отчёта.")
 
     if task.verification_mode == "poll":
         try:
@@ -152,9 +167,11 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
             "step": 1,
             "tool": "check_required_fields",
             "status": "ok" if not issues else "warn",
-            "detail": "Все обязательные поля, баллы и параметры проверки корректны."
-            if not issues
-            else "; ".join(issues),
+            "detail": (
+                f"Поля, критерии ({len(criteria) or 1}), формат места ({task.location_type}) и {task.points} б. корректны."
+                if not issues
+                else "; ".join(issues)
+            ),
             "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
         }
     )
@@ -188,7 +205,7 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
 
     # Step 3: policy & clarity audit (GigaChat with deterministic fallback)
     t2 = time.perf_counter()
-    combined = f"{task.title} {task.description} {task.conditions}".lower()
+    combined = f"{task.title} {task.description} {task.conditions} {task.steps_instructions}".lower()
     found_spam = [kw for kw in SPAM_KEYWORDS if kw in combined]
     if found_spam:
         issues.append(f"Обнаружены недопустимые слова или запрос ПДн: {', '.join(found_spam)}.")
@@ -201,7 +218,8 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
         ),
         user_prompt=(
             f"Название: {task.title}\nОписание: {task.description}\n"
-            f"Условия проверки: {task.conditions}\nБаллы: {task.points}\n"
+            f"Порядок выполнения: {task.steps_instructions}\n"
+            f"Критерии проверки: {criteria or task.conditions}\nБаллы: {task.points}\n"
             f"Способ проверки: {task.verification_mode}\nНайденные системные замечания: {issues}"
         ),
     )
@@ -516,7 +534,7 @@ def run_submission_verification(
             '{"verdict":"approve"|"needs_human"|"needs_revision","confidence":0.0-1.0,"reasoning":"краткое объяснение до 150 символов"}.'
         ),
         user_prompt=(
-            f"Задание: {task.title}\nУсловия: {task.conditions}\n"
+            f"Задание: {task.title}\nУсловия и критерии: {task.conditions}\n"
             f"Отчёт жителя: {cleaned_text}\nПрикреплено фото: {'да' if photo_path else 'нет'}"
         ),
     )
@@ -535,7 +553,7 @@ def run_submission_verification(
         if has_details and (overlap >= 1 or photo_path):
             verdict = "approve"
             confidence = 0.89 if photo_path else 0.86
-            reasoning = "Отчёт подробный и соответствует тематике задания."
+            reasoning = "Отчёт подробный и соответствует критериям задания."
         elif len(cleaned_text) >= 25:
             verdict = "needs_human"
             confidence = 0.68
@@ -578,7 +596,6 @@ def run_submission_verification(
             auto_processed = False
             comment = f"Направлено организатору с рекомендацией ИИ ({int(confidence * 100)}%): {reasoning}"
     else:
-        # manual verification mode: agent prepares recommendation for organizer
         final_status = "pending_organizer"
         auto_processed = False
         comment = None
