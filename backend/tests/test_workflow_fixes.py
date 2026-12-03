@@ -306,11 +306,13 @@ def test_agent_decomposition_checks_for_tasks_and_reports():
         # 1. Seeded moderator queue & organizer reports all include structured agent checks
         mod_tasks = client.get("/api/tasks", params={"role": "moderator"}).json()
         pending = [t for t in mod_tasks if t["status"] == "pending_moderation"]
-        assert len(pending) >= 2
+        assert len(pending) >= 4
         for t in pending:
             assert t["ai_precheck"] is not None
             audit_step = next(s for s in t["ai_precheck"]["trace"] if s["tool"] == "policy_and_clarity_audit")
             assert len(audit_step.get("checks", [])) == 3
+        risk_levels = {t["ai_precheck"]["risk_level"] for t in pending}
+        assert {"low", "medium", "high"}.issubset(risk_levels)
 
         seeded_subs = client.get("/api/submissions").json()
         assert len(seeded_subs) >= 2

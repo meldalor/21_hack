@@ -72,16 +72,43 @@ export function AgentTraceBox({
 
   if (!summary && trace.length === 0) return null;
 
+  const isHighRisk = Boolean(verdict && (verdict.includes("high") || verdict.includes("duplicate_detected")));
+  const isWarn = Boolean(
+    !isHighRisk &&
+      verdict &&
+      (verdict.includes("needs_fix") || verdict.includes("needs_revision") || verdict.includes("needs_human") || verdict.includes("medium"))
+  );
+
   return (
-    <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3 text-sm">
+    <div
+      className={`rounded-xl border p-3 text-sm ${
+        isHighRisk
+          ? "border-red-200 bg-red-50/70"
+          : isWarn
+          ? "border-amber-200 bg-amber-50/70"
+          : "border-teal-200 bg-teal-50/60"
+      }`}
+    >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2">
-          <Bot className="mt-0.5 h-4 w-4 shrink-0 text-[var(--kzn-teal-dark)]" />
+          <Bot
+            className={`mt-0.5 h-4 w-4 shrink-0 ${
+              isHighRisk ? "text-red-600" : isWarn ? "text-amber-600" : "text-[var(--kzn-teal-dark)]"
+            }`}
+          />
           <div>
             <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-800">
               <span>{title}</span>
               {verdict && (
-                <span className="rounded-full border border-teal-200 bg-white px-2 py-0.5 text-xs font-medium text-teal-800">
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-xs font-medium ${
+                    isHighRisk
+                      ? "border-red-200 bg-white text-red-700"
+                      : isWarn
+                      ? "border-amber-200 bg-white text-amber-800"
+                      : "border-teal-200 bg-white text-teal-800"
+                  }`}
+                >
                   {formatVerdictBadge(verdict)}
                 </span>
               )}
