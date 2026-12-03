@@ -329,12 +329,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
 
       {participation && (effStatus === "pending_organizer" || effStatus === "escalated_moderator") && latestSub && (
         <section className="kzn-card p-4 sm:p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-[var(--kzn-navy)]">Ваше отправленное подтверждение</h2>
-            <span className={`rounded px-2.5 py-0.5 text-xs font-semibold ${statusInfo?.cls ?? ""}`}>
-              {statusInfo?.label}
-            </span>
-          </div>
+          <h2 className="text-sm font-bold text-[var(--kzn-navy)]">Ваше отправленное подтверждение</h2>
           {latestSub.report_text && (
             <p className="rounded-xl bg-[var(--kzn-bg)] p-3 text-sm text-[var(--kzn-navy)]">
               {latestSub.report_text}
@@ -571,7 +566,10 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                           type="radio"
                           name={`poll-${task.id}-${q.id}`}
                           checked={pollAnswers[q.id] === opt}
-                          onChange={() => setPollAnswers((prev) => ({ ...prev, [q.id]: opt }))}
+                          onChange={() => {
+                            setFeedback(null);
+                            setPollAnswers((prev) => ({ ...prev, [q.id]: opt }));
+                          }}
                           className="accent-[var(--kzn-blue)]"
                         />
                         <span>{opt}</span>
@@ -592,7 +590,10 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
               <input
                 type="text"
                 value={offlineCode}
-                onChange={(e) => setOfflineCode(e.target.value)}
+                onChange={(e) => {
+                  setFeedback(null);
+                  setOfflineCode(e.target.value);
+                }}
                 placeholder="Например: KZN-RUN-101"
                 className="w-full rounded-lg border border-[var(--kzn-border)] bg-white px-3 py-2.5 text-sm uppercase focus:border-[var(--kzn-blue)] focus:outline-none"
               />
@@ -608,7 +609,10 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                 <textarea
                   rows={4}
                   value={reportText}
-                  onChange={(e) => setReportText(e.target.value)}
+                  onChange={(e) => {
+                    setFeedback(null);
+                    setReportText(e.target.value);
+                  }}
                   placeholder="Опишите результат выполнения по критериям задания (от 20 символов)"
                   className="w-full rounded-lg border border-[var(--kzn-border)] bg-white p-3 text-sm focus:border-[var(--kzn-blue)] focus:outline-none"
                 />

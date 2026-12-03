@@ -117,41 +117,27 @@ export function AddressAutocomplete({
         />
       </div>
 
-      {/* Status badges */}
-      {isConfirmedDemo && (
-        <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 border border-emerald-200">
+      {/* Single unambiguous status line below input */}
+      {isConfirmedDemo ? (
+        <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
           <CheckCircle2 className="h-3.5 w-3.5 text-[var(--kzn-green)]" />
           <span>Подтверждено по демосправочнику</span>
         </div>
-      )}
-
-      {!isConfirmedDemo && lookupStatus === "unavailable" && (
+      ) : lookupStatus === "unavailable" ? (
         <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-amber-700">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span>Справочник временно недоступен</span>
         </div>
-      )}
-
-      {!isConfirmedDemo && lookupStatus === "not_found" && value.trim().length > 0 && !error && (
+      ) : error ? (
+        <div className="mt-1.5 text-xs font-medium text-red-600">{error}</div>
+      ) : lookupStatus === "not_found" && value.trim().length > 0 ? (
         <div className="mt-1.5 text-xs font-medium text-red-600">Адрес не найден</div>
-      )}
+      ) : null}
 
-      {error && <div className="mt-1 text-xs font-medium text-red-600">{error}</div>}
-
-      {/* Dropdown suggestions */}
-      {open && (loading || suggestions.length > 0 || lookupStatus === "not_found" || lookupStatus === "unavailable") && (
+      {/* Dropdown shown ONLY while loading or when suggestions exist (no duplicate error overlay) */}
+      {open && (loading || suggestions.length > 0) && (
         <div className="absolute left-0 right-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
           {loading && <div className="px-3 py-2 text-xs text-slate-500">Поиск по справочнику Казани...</div>}
-          {!loading && lookupStatus === "unavailable" && (
-            <div className="px-3 py-2.5 text-xs font-medium text-amber-700">
-              Справочник временно недоступен. Попробуйте повторить позже.
-            </div>
-          )}
-          {!loading && lookupStatus === "not_found" && (
-            <div className="px-3 py-2.5 text-xs text-slate-600">
-              Адрес не найден в справочнике. Выберите ближайший объект из подсказок.
-            </div>
-          )}
           {!loading &&
             suggestions.map((item) => (
               <button

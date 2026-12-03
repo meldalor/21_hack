@@ -35,6 +35,9 @@ function getDateLabel(item: ParticipationItem): string {
     return `Отчёт отправлен: ${formatKazanDateTime(item.relevant_date)} (Казань, UTC+3)`;
   }
   if (item.effective_status === "expired") {
+    if (item.task.status === "completed") {
+      return "Задание завершено организатором";
+    }
     return `Срок истёк: ${formatKazanDateTime(item.relevant_date)} (Казань, UTC+3)`;
   }
   return `Завершено: ${formatKazanDateTime(item.relevant_date)} (Казань, UTC+3)`;
