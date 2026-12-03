@@ -1,22 +1,40 @@
 :root {
-  /* Extracted directly from https://my.kzn.ru */
-  --kzn-green: #20aa3d;
-  --kzn-green-hover: #16a34a;
-  --kzn-green-soft: #ecfdf3;
-  --kzn-teal: #34a18e;
-  --kzn-teal-dark: #0d9488;
+  /* Design system tokens from Figma «Моя Казань» (DESIGN.md) */
   --kzn-blue: #2863d8;
+  --kzn-blue-hover: #4582fe;
   --kzn-blue-dark: #2550a5;
-  --kzn-blue-soft: #eff6ff;
+  --kzn-blue-disabled: #97adda;
+  --kzn-blue-soft: #e4eaf5;
+
+  --kzn-green: #20a33d;
+  --kzn-green-hover: #168a30;
+  --kzn-green-soft: #ecfdf3;
+  --kzn-teal: #37c9c9;
+  --kzn-teal-dark: #0d9488;
+
   --kzn-navy: #051342;
-  --kzn-text: #1a1a1a;
-  --kzn-muted: #475569;
-  --kzn-bg: #f8fafc;
+  --kzn-text: #051342;
+  --kzn-muted: #7c879f;
+  --kzn-disabled-text: #bfc6d8;
+
+  --kzn-bg-main: #e6eaee;
+  --kzn-bg: #f4f6f7;
   --kzn-surface: #ffffff;
-  --kzn-border: #e2e8f0;
-  --kzn-warn: #d97706;
+  --kzn-cell-hover: #f0f4f6;
+  --kzn-secondary-bg: #e8edf5;
+  --kzn-secondary-hover: #d8dde5;
+  --kzn-label-bg: #e4eaf5;
+  --kzn-label-time: #f4f6f7;
+  --kzn-border: #d8dde5;
+
+  --kzn-warn: #ea9a3c;
   --kzn-warn-soft: #fffbeb;
-  --kzn-danger: #dc2626;
-  --kzn-danger-soft: #fef2f2;
+  --kzn-danger: #ea703c;
+  --kzn-danger-soft: #fff4ef;
+
+  --kzn-banner-gradient: linear-gradient(135deg, #6597fd 0%, #4f76c5 100%);
+  --kzn-shadow-m: 0 2px 8px rgba(7, 53, 73, 0.06);
+  --kzn-shadow-l: 0 4px 20px rgba(0, 0, 0, 0.14);
+
   --kzn-font: "Golos Text", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }

@@ -1,8 +1,11 @@
 @import "tailwindcss";
 @import "./styles/tokens.css";
 
+html,
 body {
   margin: 0;
+  padding: 0;
+  overflow-x: hidden;
   font-family: var(--kzn-font);
   background-color: var(--kzn-bg);
   color: var(--kzn-text);
@@ -13,34 +16,50 @@ body {
   background: var(--kzn-surface);
   border: 1px solid var(--kzn-border);
   border-radius: 16px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  box-shadow: var(--kzn-shadow-m);
 }
 
 .kzn-btn-primary {
-  background: var(--kzn-green);
+  background: var(--kzn-blue);
   color: #ffffff;
-  border-radius: 10px;
+  border-radius: 8px;
   font-weight: 600;
   transition: background-color 0.15s ease;
 }
 
 .kzn-btn-primary:hover:not(:disabled) {
-  background: var(--kzn-green-hover);
+  background: var(--kzn-blue-hover);
+}
+
+.kzn-btn-primary:active:not(:disabled) {
+  background: var(--kzn-blue-dark);
 }
 
 .kzn-btn-primary:disabled {
-  opacity: 0.5;
+  background: var(--kzn-blue-disabled);
   cursor: not-allowed;
 }
 
 .kzn-btn-secondary {
-  background: var(--kzn-blue-soft);
-  color: var(--kzn-blue);
-  border-radius: 10px;
+  background: var(--kzn-secondary-bg);
+  color: var(--kzn-navy);
+  border-radius: 8px;
   font-weight: 600;
   transition: background-color 0.15s ease;
 }
 
 .kzn-btn-secondary:hover:not(:disabled) {
-  background: #dbeafe;
+  background: var(--kzn-secondary-hover);
+}
+
+.kzn-btn-green {
+  background: var(--kzn-green);
+  color: #ffffff;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: background-color 0.15s ease;
+}
+
+.kzn-btn-green:hover:not(:disabled) {
+  background: var(--kzn-green-hover);
 }

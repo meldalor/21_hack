@@ -45,6 +45,51 @@ export interface AddressSuggestion {
   label: string;
   normalized_address: string;
   district: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface TaskCoordinate {
+  lat: number;
+  lng: number;
+  label: string;
+}
+
+export type ParticipationBucket = "in_progress" | "in_review" | "archive";
+export type ParticipationStatus =
+  | "in_progress"
+  | "needs_revision"
+  | "pending_organizer"
+  | "escalated_moderator"
+  | "approved"
+  | "rejected"
+  | "expired"
+  | "cancelled";
+
+export interface ParticipationItem {
+  id: number;
+  task_id: number;
+  resident_id: number;
+  bucket: ParticipationBucket;
+  effective_status: ParticipationStatus;
+  can_submit: boolean;
+  is_past_deadline: boolean;
+  points_awarded: number;
+  relevant_date: string;
+  started_at: string;
+  latest_submission: Submission | null;
+  task: Task;
+}
+
+export interface ParticipationsResponse {
+  in_progress: ParticipationItem[];
+  in_review: ParticipationItem[];
+  archive: ParticipationItem[];
+  counts: {
+    in_progress: number;
+    in_review: number;
+    archive: number;
+  };
 }
 
 export interface AddressSuggestResponse {
@@ -66,6 +111,7 @@ export interface Task {
   address_normalized: string | null;
   address_verified_source: "demo_directory" | "external" | null;
   location_zone: string | null;
+  coordinates: TaskCoordinate[];
 
   schedule_mode: ScheduleMode;
   event_start_at: string | null;
