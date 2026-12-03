@@ -7,6 +7,7 @@ from app.models import (
     Reward,
     Submission,
     Task,
+    TaskParticipation,
     User,
     UserReward,
 )
@@ -17,6 +18,7 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         db.query(UserReward).delete()
         db.query(PointTransaction).delete()
         db.query(Submission).delete()
+        db.query(TaskParticipation).delete()
         db.query(Task).delete()
         db.query(Reward).delete()
         db.query(User).delete()
@@ -47,7 +49,14 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         department="Мэрия Казани · Центр модерации",
         points_balance=0,
     )
-    db.add_all([resident, organizer, moderator])
+    resident_second = User(
+        id=4,
+        name="Динара Валиева",
+        role="resident",
+        department="Житель Казани (Ново-Савиновский район)",
+        points_balance=0,
+    )
+    db.add_all([resident, organizer, moderator, resident_second])
 
     setting = PlatformSetting(key="auto_approve_safe_tasks", value="false")
     db.add(setting)
@@ -92,6 +101,10 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         address_normalized="г. Казань, ул. Николая Ершова, д. 5 (ЦПКиО им. Горького)",
         address_verified_source="demo_directory",
         location_zone=None,
+        coordinates_json=json.dumps(
+            [{"lat": 55.7976, "lng": 49.1511, "label": "Парк имени Горького (ул. Николая Ершова, 5)"}],
+            ensure_ascii=False,
+        ),
         schedule_mode="fixed",
         event_start_at="2026-12-20T10:00+03:00",
         event_end_at="2026-12-20T11:30+03:00",
@@ -145,6 +158,7 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         address_normalized=None,
         address_verified_source=None,
         location_zone=None,
+        coordinates_json="[]",
         schedule_mode="flexible",
         event_start_at=None,
         event_end_at=None,
@@ -199,6 +213,10 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         address_normalized="г. Казань, ул. Сибгата Хакима, д. 4 (Центр семьи «Казан»)",
         address_verified_source="demo_directory",
         location_zone=None,
+        coordinates_json=json.dumps(
+            [{"lat": 55.8128, "lng": 49.1086, "label": "Центр семьи «Казан» (ул. Сибгата Хакима, 4)"}],
+            ensure_ascii=False,
+        ),
         schedule_mode="fixed",
         event_start_at="2026-12-28T09:00+03:00",
         event_end_at="2026-12-28T13:00+03:00",
@@ -253,6 +271,7 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         address_normalized=None,
         address_verified_source=None,
         location_zone="Любая детская площадка, сквер или пешеходная дорожка в пределах Казани",
+        coordinates_json="[]",
         schedule_mode="flexible",
         event_start_at=None,
         event_end_at=None,
@@ -290,7 +309,67 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         ),
     )
 
-    db.add_all([task_subbotnik, task_poll, task_pending, task_ai_park])
+    metro_criteria = [
+        "Указана станция метро Казани («Кремлёвская» или «Площадь Тукая»)",
+        "Описана работа нового турникета при оплате картой",
+        "Отчёт возвращается при формальной отписке без деталей",
+    ]
+    task_metro = Task(
+        id=5,
+        organizer_id=2,
+        title="Протестируйте новые турникеты в метро Казани",
+        description="Оценка скорости срабатывания и удобства прохода через обновлённые турникеты на центральных станциях Казанского метрополитена.",
+        category="monitoring",
+        location_type="multi",
+        address_raw=None,
+        address_normalized=None,
+        address_verified_source=None,
+        location_zone="Станции метро «Кремлёвская» и «Площадь Тукая» (турникеты нового поколения)",
+        coordinates_json=json.dumps(
+            [
+                {"lat": 55.7959, "lng": 49.1066, "label": "Станция метро «Кремлёвская»"},
+                {"lat": 55.7870, "lng": 49.1221, "label": "Станция метро «Площадь Тукая»"},
+            ],
+            ensure_ascii=False,
+        ),
+        schedule_mode="flexible",
+        event_start_at=None,
+        event_end_at=None,
+        report_deadline_at="2026-12-29T21:00+03:00",
+        deadline="2026-12-29",
+        duration_minutes=15,
+        max_participants=150,
+        steps_instructions="1. Подойдите к новым турникетам на станции «Кремлёвская» или «Площадь Тукая».\n2. Оплатите проезд банковской или транспортной картой.\n3. Опишите в отчёте скорость срабатывания и удобство индикации.",
+        training_material="Новые турникеты отмечены зелёной подсветкой считывателя. Прикладывайте карту на 1 секунду.",
+        conditions="; ".join(metro_criteria),
+        criteria_json=json.dumps(metro_criteria, ensure_ascii=False),
+        points=20,
+        is_one_time=True,
+        requires_photo=False,
+        verification_mode="manual",
+        participant_note="Рекомендуем проходить вне утреннего и вечернего часа пик.",
+        status="approved",
+        moderation_comment="Согласовано: указаны точки станций метро и понятные критерии.",
+        ai_precheck_json=json.dumps(
+            {
+                "verdict": "approve",
+                "confidence": 0.96,
+                "risk_level": "low",
+                "summary": "Понятные критерии, указаны координаты станций, дублей нет.",
+                "issues": [],
+                "suggested_comment": "Можно публиковать.",
+                "source": "seed",
+                "trace": [
+                    {"step": 1, "tool": "check_required_fields", "status": "ok", "detail": "Заданы 2 точки метро, 20 баллов."},
+                    {"step": 2, "tool": "check_duplicate_tasks", "status": "ok", "detail": "Дублей не найдено."},
+                    {"step": 3, "tool": "policy_and_clarity_audit", "status": "ok", "detail": "Критерии измеримы и понятны."},
+                ],
+            },
+            ensure_ascii=False,
+        ),
+    )
+
+    db.add_all([task_subbotnik, task_poll, task_pending, task_ai_park, task_metro])
 
     rewards = [
         Reward(

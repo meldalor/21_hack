@@ -26,6 +26,7 @@ from app.models import (
     Reward,
     Submission,
     Task,
+    TaskParticipation,
     User,
     UserReward,
 )
@@ -98,7 +99,15 @@ def _parse_kazan_datetime(raw: str, field_label: str) -> datetime:
 
 
 def _format_kazan_iso(dt: datetime) -> str:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(KAZAN_TZ).isoformat(timespec="minutes")
+
+
+def _utc_to_kazan(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(KAZAN_TZ)
 
 
 # ---------- Pydantic schemas ----------
@@ -108,6 +117,16 @@ class PollQuestionInput(BaseModel):
     id: str
     question: str
     options: list[str]
+
+
+class TaskCoordinateInput(BaseModel):
+    lat: float
+    lng: float
+    label: str = ""
+
+
+class StartTaskRequest(BaseModel):
+    resident_id: int = 1
 
 
 class TaskCreate(BaseModel):
@@ -121,6 +140,7 @@ class TaskCreate(BaseModel):
     address_raw: str | None = None
     address_normalized: str | None = None
     location_zone: str | None = None
+    coordinates: list[TaskCoordinateInput] | None = None
 
     schedule_mode: str = "flexible"  # flexible | fixed
     event_start_at: str | None = None
@@ -229,6 +249,7 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, is_new: bool) -> d
     address_normalized: str | None = None
     address_verified_source: str | None = None
     location_zone: str | None = None
+    coordinates_list: list[dict[str, Any]] = []
 
     if payload.location_type == "address":
         candidate = (payload.address_normalized or payload.address_raw or "").strip()
@@ -243,6 +264,14 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, is_new: bool) -> d
         address_raw = (payload.address_raw or candidate).strip()
         address_normalized = verified["normalized_address"]
         address_verified_source = verified["source"]
+        if verified.get("lat") is not None and verified.get("lng") is not None:
+            coordinates_list = [
+                {
+                    "lat": verified["lat"],
+                    "lng": verified["lng"],
+                    "label": verified["normalized_address"],
+                }
+            ]
     elif payload.location_type == "multi":
         zone = (payload.location_zone or "").strip()
         if not zone:
@@ -251,12 +280,15 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, is_new: bool) -> d
                 detail="Опишите зону или перечислите места в поле «Где можно выполнить задание».",
             )
         location_zone = zone
+        if payload.coordinates:
+            coordinates_list = [c.model_dump() for c in payload.coordinates]
     else:
         # online: address and zone are hidden and omitted
         address_raw = None
         address_normalized = None
         address_verified_source = None
         location_zone = None
+        coordinates_list = []
 
     if payload.schedule_mode not in ALLOWED_SCHEDULE_MODES:
         raise HTTPException(status_code=422, detail="Некорректный режим расписания (flexible или fixed).")
@@ -323,6 +355,7 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, is_new: bool) -> d
         "address_normalized": address_normalized,
         "address_verified_source": address_verified_source,
         "location_zone": location_zone,
+        "coordinates_json": json.dumps(coordinates_list, ensure_ascii=False),
         "schedule_mode": payload.schedule_mode,
         "event_start_at": event_start_iso,
         "event_end_at": event_end_iso,
@@ -360,6 +393,7 @@ def _serialize_task(task: Task, include_codes: bool = False) -> dict[str, Any]:
         "address_normalized": task.address_normalized,
         "address_verified_source": task.address_verified_source,
         "location_zone": task.location_zone,
+        "coordinates": _parse_json(task.coordinates_json, []),
         "schedule_mode": task.schedule_mode or "flexible",
         "event_start_at": task.event_start_at,
         "event_end_at": task.event_end_at,
@@ -420,6 +454,105 @@ def _serialize_submission(sub: Submission) -> dict[str, Any]:
         "duplicate_flag": sub.duplicate_flag,
         "created_at": sub.created_at.isoformat() if sub.created_at else None,
         "updated_at": sub.updated_at.isoformat() if sub.updated_at else None,
+    }
+
+
+def _compute_participation_view(db: Session, participation: TaskParticipation) -> dict[str, Any]:
+    task = participation.task
+    resident_id = participation.resident_id
+    latest_sub = (
+        db.query(Submission)
+        .filter(Submission.task_id == task.id, Submission.resident_id == resident_id)
+        .order_by(Submission.id.desc())
+        .first()
+    )
+    tx_rows = (
+        db.query(PointTransaction)
+        .filter(
+            PointTransaction.user_id == resident_id,
+            PointTransaction.task_id == task.id,
+            PointTransaction.delta > 0,
+        )
+        .all()
+    )
+    points_awarded = sum(t.delta for t in tx_rows)
+
+    deadline_raw = task.report_deadline_at or task.deadline
+    deadline_dt = _parse_kazan_datetime(deadline_raw, "Срок выполнения")
+    now_kzn = datetime.now(KAZAN_TZ)
+    is_past_deadline = now_kzn > deadline_dt
+
+    if participation.status == "cancelled":
+        bucket = "archive"
+        effective_status = "cancelled"
+        can_submit = False
+        upd_kzn = _utc_to_kazan(participation.updated_at)
+        relevant_date = upd_kzn.isoformat(timespec="minutes")
+        sort_ts = upd_kzn.timestamp()
+    elif latest_sub and latest_sub.status in ("pending_organizer", "escalated_moderator"):
+        # Submitted on time: remains "in_review" even after deadline passes
+        bucket = "in_review"
+        effective_status = latest_sub.status
+        can_submit = False
+        cr_kzn = _utc_to_kazan(latest_sub.created_at)
+        relevant_date = cr_kzn.isoformat(timespec="minutes")
+        sort_ts = cr_kzn.timestamp()
+    elif (latest_sub and latest_sub.status == "approved") or (task.is_one_time and points_awarded > 0):
+        bucket = "archive"
+        effective_status = "approved"
+        can_submit = (not task.is_one_time) and (not is_past_deadline)
+        ref_dt = _utc_to_kazan(latest_sub.updated_at if latest_sub else participation.updated_at)
+        relevant_date = ref_dt.isoformat(timespec="minutes")
+        sort_ts = ref_dt.timestamp()
+    elif latest_sub and latest_sub.status == "rejected":
+        bucket = "archive"
+        effective_status = "rejected"
+        can_submit = False
+        upd_kzn = _utc_to_kazan(latest_sub.updated_at)
+        relevant_date = upd_kzn.isoformat(timespec="minutes")
+        sort_ts = upd_kzn.timestamp()
+    elif latest_sub and latest_sub.status == "needs_revision":
+        if is_past_deadline:
+            bucket = "archive"
+            effective_status = "expired"
+            can_submit = False
+            relevant_date = _format_kazan_iso(deadline_dt)
+            sort_ts = deadline_dt.timestamp()
+        else:
+            bucket = "in_progress"
+            effective_status = "needs_revision"
+            can_submit = True
+            relevant_date = _format_kazan_iso(deadline_dt)
+            sort_ts = deadline_dt.timestamp()
+    else:
+        if is_past_deadline:
+            bucket = "archive"
+            effective_status = "expired"
+            can_submit = False
+            relevant_date = _format_kazan_iso(deadline_dt)
+            sort_ts = deadline_dt.timestamp()
+        else:
+            bucket = "in_progress"
+            effective_status = "in_progress"
+            can_submit = True
+            relevant_date = _format_kazan_iso(deadline_dt)
+            sort_ts = deadline_dt.timestamp()
+
+    return {
+        "id": participation.id,
+        "task_id": task.id,
+        "resident_id": resident_id,
+        "bucket": bucket,
+        "effective_status": effective_status,
+        "can_submit": can_submit,
+        "is_past_deadline": is_past_deadline,
+        "points_awarded": points_awarded,
+        "relevant_date": relevant_date,
+        "started_at": _utc_to_kazan(participation.started_at).isoformat(timespec="minutes"),
+        "latest_submission": _serialize_submission(latest_sub) if latest_sub else None,
+        "task": _serialize_task(task, include_codes=False),
+        "_sort_ts": sort_ts,
+        "_deadline_ts": deadline_dt.timestamp(),
     }
 
 
@@ -575,6 +708,136 @@ def list_tasks(
     return [_serialize_task(t, include_codes=include_codes) for t in tasks]
 
 
+@app.get("/api/tasks/{task_id}")
+def get_task_detail(
+    task_id: int,
+    resident_id: int | None = Query(None),
+    role: str = Query("resident"),
+    db: Session = Depends(get_db),
+):
+    task = db.query(Task).filter(Task.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Задание не найдено")
+
+    participation_view = None
+    if resident_id is not None:
+        part = (
+            db.query(TaskParticipation)
+            .filter(TaskParticipation.task_id == task_id, TaskParticipation.resident_id == resident_id)
+            .first()
+        )
+        if part:
+            view = _compute_participation_view(db, part)
+            view.pop("_sort_ts", None)
+            view.pop("_deadline_ts", None)
+            participation_view = view
+
+    if role == "resident" and task.status != "approved" and participation_view is None:
+        raise HTTPException(status_code=404, detail="Задание не опубликовано и недоступно.")
+
+    return {
+        "task": _serialize_task(task, include_codes=role in ("organizer", "moderator")),
+        "participation": participation_view,
+    }
+
+
+@app.post("/api/tasks/{task_id}/start")
+def start_task_participation(task_id: int, payload: StartTaskRequest, db: Session = Depends(get_db)):
+    task = db.query(Task).filter(Task.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Задание не найдено")
+    if task.status != "approved":
+        raise HTTPException(status_code=400, detail="Задание ещё не опубликовано и недоступно для участия.")
+
+    user = db.query(User).filter(User.id == payload.resident_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+
+    existing = (
+        db.query(TaskParticipation)
+        .filter(
+            TaskParticipation.task_id == task_id,
+            TaskParticipation.resident_id == payload.resident_id,
+        )
+        .first()
+    )
+    if existing:
+        view = _compute_participation_view(db, existing)
+        view.pop("_sort_ts", None)
+        view.pop("_deadline_ts", None)
+        return {"participation": view, "already_started": True}
+
+    deadline_dt = _parse_kazan_datetime(task.report_deadline_at or task.deadline, "Срок выполнения")
+    if datetime.now(KAZAN_TZ) > deadline_dt:
+        raise HTTPException(status_code=400, detail="Приём отчётов завершён.")
+
+    part = TaskParticipation(task_id=task_id, resident_id=payload.resident_id, status="in_progress")
+    db.add(part)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        part = (
+            db.query(TaskParticipation)
+            .filter(
+                TaskParticipation.task_id == task_id,
+                TaskParticipation.resident_id == payload.resident_id,
+            )
+            .first()
+        )
+        view = _compute_participation_view(db, part)
+        view.pop("_sort_ts", None)
+        view.pop("_deadline_ts", None)
+        return {"participation": view, "already_started": True}
+
+    db.refresh(part)
+    view = _compute_participation_view(db, part)
+    view.pop("_sort_ts", None)
+    view.pop("_deadline_ts", None)
+    return {"participation": view, "already_started": False}
+
+
+@app.get("/api/participations")
+def list_participations(resident_id: int = Query(1), db: Session = Depends(get_db)):
+    parts = (
+        db.query(TaskParticipation)
+        .filter(TaskParticipation.resident_id == resident_id)
+        .all()
+    )
+    computed = [_compute_participation_view(db, p) for p in parts]
+
+    in_progress = sorted(
+        [c for c in computed if c["bucket"] == "in_progress"],
+        key=lambda x: x["_deadline_ts"],
+    )
+    in_review = sorted(
+        [c for c in computed if c["bucket"] == "in_review"],
+        key=lambda x: x["_sort_ts"],
+        reverse=True,
+    )
+    archive = sorted(
+        [c for c in computed if c["bucket"] == "archive"],
+        key=lambda x: x["_sort_ts"],
+        reverse=True,
+    )
+
+    for grp in (in_progress, in_review, archive):
+        for item in grp:
+            item.pop("_sort_ts", None)
+            item.pop("_deadline_ts", None)
+
+    return {
+        "in_progress": in_progress,
+        "in_review": in_review,
+        "archive": archive,
+        "counts": {
+            "in_progress": len(in_progress),
+            "in_review": len(in_review),
+            "archive": len(archive),
+        },
+    }
+
+
 @app.post("/api/tasks", status_code=201)
 def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
     normalized = _validate_and_normalize_task_payload(payload, is_new=True)
@@ -686,6 +949,21 @@ async def submit_task_report(
         raise HTTPException(status_code=404, detail="Задание не найдено")
     if task.status != "approved":
         raise HTTPException(status_code=400, detail="Задание не прошло модерацию и недоступно для выполнения")
+
+    deadline_dt = _parse_kazan_datetime(task.report_deadline_at or task.deadline, "Срок выполнения")
+    if datetime.now(KAZAN_TZ) > deadline_dt:
+        raise HTTPException(status_code=400, detail="Приём отчётов завершён.")
+
+    # Ensure participation record exists so the task is tracked in "Мои задания"
+    part = (
+        db.query(TaskParticipation)
+        .filter(TaskParticipation.task_id == task_id, TaskParticipation.resident_id == resident_id)
+        .first()
+    )
+    if not part:
+        part = TaskParticipation(task_id=task_id, resident_id=resident_id, status="in_progress")
+        db.add(part)
+        db.flush()
 
     photo_path = None
     photo_hash = None
