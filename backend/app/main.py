@@ -1056,6 +1056,10 @@ async def submit_task_report(
     if datetime.now(KAZAN_TZ) > deadline_dt:
         raise HTTPException(status_code=400, detail="Приём отчётов завершён.")
 
+    report_text = report_text.strip()
+    if task.verification_mode in PHOTO_SUPPORTED_MODES and not report_text:
+        raise HTTPException(status_code=422, detail="Заполните текст отчёта.")
+
     # Ensure participation record exists so the task is tracked in "Мои задания"
     part = (
         db.query(TaskParticipation)
@@ -1107,7 +1111,7 @@ async def submit_task_report(
     sub = Submission(
         task_id=task.id,
         resident_id=resident_id,
-        report_text=report_text.strip(),
+        report_text=report_text,
         photo_path=photo_path,
         photo_hash=photo_hash,
         poll_answers_json=json.dumps(parsed_poll, ensure_ascii=False) if parsed_poll else None,

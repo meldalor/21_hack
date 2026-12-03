@@ -2,27 +2,30 @@ import { useCallback, useEffect, useState } from "react";
 import { ClipboardList, PlusCircle, Inbox } from "lucide-react";
 import { api } from "../api/client";
 import type { Submission, Task, User } from "../types";
+import { returnToPage, type OrganizerRoute } from "../navigation";
 import { MyTasksTab } from "../components/organizer/MyTasksTab";
 import { OrganizerTaskDetail } from "../components/organizer/OrganizerTaskDetail";
 import { TaskFormTab } from "../components/organizer/TaskFormTab";
 import { ReportsQueueTab } from "../components/organizer/ReportsQueueTab";
 
 interface Props {
+  route: OrganizerRoute;
   organizer: User;
   refreshTick: number;
   onDataChange: () => void;
 }
 
-type OrganizerTab = "my_tasks" | "create_task" | "reports_queue";
-
-export function OrganizerPage({ organizer, refreshTick, onDataChange }: Props) {
+export function OrganizerPage({ route, organizer, refreshTick, onDataChange }: Props) {
   const organizerId = organizer.id;
-  const [activeTab, setActiveTab] = useState<OrganizerTab>("my_tasks");
+  const { view, taskId } = route;
+  const basePath = `/organizer/${organizerId}`;
+  const tasksPath = `${basePath}/tasks`;
+  const createPath = `${tasksPath}/new`;
+  const reportsPath = `${basePath}/reports`;
+  const activeTab = view === "reports" ? "reports_queue" : view === "create" || view === "edit" ? "create_task" : "my_tasks";
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
-  const [reportsTaskFilter, setReportsTaskFilter] = useState<number | null>(null);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -33,15 +36,19 @@ export function OrganizerPage({ organizer, refreshTick, onDataChange }: Props) {
       api.getSubmissions({ organizerId }),
     ]);
     setTasks(t);
+    if (view === "edit") {
+      setEditingTask((draft) => draft ?? t.find((task) => task.id === taskId) ?? null);
+    }
     setSubmissions(s);
     setLoadError(false);
-  }, [organizerId]);
+  }, [organizerId, taskId, view]);
 
   useEffect(() => {
     load().catch(() => setLoadError(true)).finally(() => setLoading(false));
   }, [load, refreshTick]);
 
-  const selectedTask = selectedTaskId !== null ? tasks.find((t) => t.id === selectedTaskId) ?? null : null;
+  const selectedTask = tasks.find((task) => task.id === taskId) ?? null;
+  const taskNotFound = taskId !== null && !selectedTask;
   const pendingReportsCount = submissions.filter((s) => s.status === "pending_organizer").length;
   const rejectedTasksCount = tasks.filter((t) => t.status === "rejected").length;
 
@@ -58,14 +65,9 @@ export function OrganizerPage({ organizer, refreshTick, onDataChange }: Props) {
 
       {/* Subpage navigation (3 subpages) */}
       <nav className="flex flex-wrap gap-2 rounded-2xl border border-[var(--kzn-border)] bg-white p-1.5">
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab("my_tasks");
-            setSelectedTaskId(null);
-            setEditingTask(null);
-            setNotice(null);
-          }}
+        <a
+          href={tasksPath}
+          aria-current={activeTab === "my_tasks" ? "page" : undefined}
           className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition sm:text-sm ${
             activeTab === "my_tasks"
               ? "bg-[var(--kzn-blue)] text-white shadow-xs"
@@ -83,15 +85,11 @@ export function OrganizerPage({ organizer, refreshTick, onDataChange }: Props) {
               {rejectedTasksCount}
             </span>
           )}
-        </button>
+        </a>
 
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab("create_task");
-            setSelectedTaskId(null);
-            setNotice(null);
-          }}
+        <a
+          href={editingTask ? `${tasksPath}/${editingTask.id}/edit` : createPath}
+          aria-current={activeTab === "create_task" ? "page" : undefined}
           className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition sm:text-sm ${
             activeTab === "create_task"
               ? "bg-[var(--kzn-blue)] text-white shadow-xs"
@@ -100,17 +98,11 @@ export function OrganizerPage({ organizer, refreshTick, onDataChange }: Props) {
         >
           <PlusCircle className="h-4 w-4" />
           <span>{editingTask ? `Редактирование #${editingTask.id}` : "Создать задание"}</span>
-        </button>
+        </a>
 
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab("reports_queue");
-            setSelectedTaskId(null);
-            setEditingTask(null);
-            setReportsTaskFilter(null);
-            setNotice(null);
-          }}
+        <a
+          href={reportsPath}
+          aria-current={activeTab === "reports_queue" ? "page" : undefined}
           className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition sm:text-sm ${
             activeTab === "reports_queue"
               ? "bg-[var(--kzn-blue)] text-white shadow-xs"
@@ -128,7 +120,7 @@ export function OrganizerPage({ organizer, refreshTick, onDataChange }: Props) {
               {pendingReportsCount}
             </span>
           )}
-        </button>
+        </a>
       </nav>
 
       {notice && (
@@ -137,65 +129,44 @@ export function OrganizerPage({ organizer, refreshTick, onDataChange }: Props) {
         </div>
       )}
 
-      {activeTab !== "create_task" && loading ? (
+      {view !== "create" && loading ? (
         <p role="status" className="py-5 text-sm text-slate-600">Загрузка кабинета…</p>
-      ) : activeTab !== "create_task" && loadError ? (
+      ) : view !== "create" && loadError ? (
         <p role="alert" className="py-5 text-sm text-red-800">Не удалось загрузить задания и отчёты.</p>
-      ) : activeTab === "my_tasks" && selectedTask ? (
+      ) : taskNotFound ? (
+        <p role="alert" className="py-5 text-sm text-red-800">Задание этой организации не найдено.</p>
+      ) : view === "detail" && selectedTask ? (
         <OrganizerTaskDetail
           task={selectedTask}
           submissions={submissions}
-          onBack={() => setSelectedTaskId(null)}
-          onEdit={(task) => {
-            setEditingTask(task);
-            setSelectedTaskId(null);
-            setActiveTab("create_task");
-          }}
+          onBack={() => returnToPage(tasksPath)}
+          onEdit={(task) => window.location.assign(`${tasksPath}/${task.id}/edit`)}
           onComplete={handleCompleteTask}
-          onOpenReports={(taskId) => {
-            setReportsTaskFilter(taskId);
-            setSelectedTaskId(null);
-            setActiveTab("reports_queue");
-          }}
+          onOpenReports={(taskId) => window.location.assign(`${reportsPath}?task=${taskId}`)}
         />
       ) : activeTab === "my_tasks" ? (
         <MyTasksTab
           tasks={tasks}
-          onOpenTask={(task) => {
-            setSelectedTaskId(task.id);
-            setNotice(null);
-          }}
-          onEditTask={(task) => {
-            setEditingTask(task);
-            setActiveTab("create_task");
-          }}
-          onCreateNew={() => {
-            setEditingTask(null);
-            setActiveTab("create_task");
-          }}
+          onOpenTask={(task) => window.location.assign(`${tasksPath}/${task.id}`)}
+          onEditTask={(task) => window.location.assign(`${tasksPath}/${task.id}/edit`)}
+          onCreateNew={() => window.location.assign(createPath)}
         />
       ) : activeTab === "create_task" ? (
         <TaskFormTab
           organizerId={organizerId}
           editingTask={editingTask}
-          onCancelEdit={() => {
-            setEditingTask(null);
-            setActiveTab("my_tasks");
-          }}
+          onCancelEdit={() => window.location.assign(tasksPath)}
           onSaved={async () => {
             await load();
             onDataChange();
           }}
-          onGoToMyTasks={() => {
-            setEditingTask(null);
-            setActiveTab("my_tasks");
-          }}
+          onGoToMyTasks={() => window.location.assign(tasksPath)}
         />
       ) : (
         <ReportsQueueTab
           submissions={submissions}
-          filterTaskId={reportsTaskFilter}
-          onClearTaskFilter={() => setReportsTaskFilter(null)}
+          filterTaskId={taskId}
+          onClearTaskFilter={() => window.location.assign(reportsPath)}
           onReviewed={async (msg) => {
             setNotice(msg);
             await load();

@@ -30,6 +30,11 @@ def test_resident_participation_lifecycle_and_idempotency():
         assert online_poll["coordinates"] == []
         assert len(metro["coordinates"]) == 2
 
+        # A blank report is a form error and must not start participation or create a submission.
+        empty_report = client.post("/api/tasks/1/submit", data={"resident_id": "1", "report_text": "   "})
+        assert empty_report.status_code == 422
+        assert client.get("/api/tasks/1", params={"resident_id": 1}).json()["participation"] is None
+
         # Start task 1 -> appears in "in_progress"; repeated start is idempotent
         s1 = client.post("/api/tasks/1/start", json={"resident_id": 1})
         assert s1.status_code == 200

@@ -1,32 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Compass, ClipboardCheck, Award } from "lucide-react";
 import { api } from "../api/client";
-import type { ParticipationBucket, ParticipationsResponse, Task, UserProfile } from "../types";
-import { CatalogView, type CatalogFilter } from "../components/resident/CatalogView";
+import type { ParticipationsResponse, Task, UserProfile } from "../types";
+import { catalogPath, myTasksPath, returnToPage, type ResidentRoute } from "../navigation";
+import { CatalogView } from "../components/resident/CatalogView";
 import { MyTasksView } from "../components/resident/MyTasksView";
 import { RewardsView } from "../components/resident/RewardsView";
 import { TaskDetailView } from "../components/resident/TaskDetailView";
 
 interface Props {
+  route: ResidentRoute;
   refreshTick: number;
   onDataChange: () => void;
 }
 
-type ResidentSubpage = "catalog" | "my_tasks" | "rewards";
-
-interface ReturnContext {
-  subpage: ResidentSubpage;
-  myTasksTab?: ParticipationBucket;
-  scrollY: number;
-}
-
-export function ResidentPage({ refreshTick, onDataChange }: Props) {
-  const [subpage, setSubpage] = useState<ResidentSubpage>("catalog");
-  const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>("all");
-  const [myTasksTab, setMyTasksTab] = useState<ParticipationBucket>("in_progress");
-  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
-
-  const returnContextRef = useRef<ReturnContext>({ subpage: "catalog", scrollY: 0 });
+export function ResidentPage({ route, refreshTick, onDataChange }: Props) {
+  const { view: subpage, taskId: selectedTaskId, filter: catalogFilter, bucket: myTasksTab } = route;
+  const catalogListRef = useRef<HTMLElement>(null);
+  const restoredCatalogScroll = useRef(false);
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [participations, setParticipations] = useState<ParticipationsResponse | null>(null);
@@ -47,6 +38,23 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
     load();
   }, [load, refreshTick]);
 
+  useLayoutEffect(() => {
+    if (restoredCatalogScroll.current || !catalogListRef.current || tasks.length === 0) return;
+    catalogListRef.current.scrollTop = window.history.state?.catalogScrollTop ?? 0;
+    restoredCatalogScroll.current = true;
+  }, [tasks.length]);
+
+  useEffect(() => {
+    const list = catalogListRef.current;
+    if (!list) return;
+    const saveScroll = () => window.history.replaceState({
+      ...window.history.state,
+      catalogScrollTop: list.scrollTop,
+    }, "");
+    window.addEventListener("pagehide", saveScroll);
+    return () => window.removeEventListener("pagehide", saveScroll);
+  }, []);
+
   const participationMap = useMemo(() => {
     const map: Record<number, string> = {};
     if (!participations) return map;
@@ -56,77 +64,40 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
     return map;
   }, [participations]);
 
-  const openFromCatalog = (taskId: number) => {
-    returnContextRef.current = {
-      subpage: "catalog",
-      scrollY: window.scrollY,
-    };
-    setSelectedTaskId(taskId);
-    window.scrollTo({ top: 0, behavior: "instant" });
-  };
-
-  const openFromMyTasks = (taskId: number, fromBucket: ParticipationBucket) => {
-    returnContextRef.current = {
-      subpage: "my_tasks",
-      myTasksTab: fromBucket,
-      scrollY: window.scrollY,
-    };
-    setSelectedTaskId(taskId);
-    window.scrollTo({ top: 0, behavior: "instant" });
-  };
-
-  const handleBackFromDetail = () => {
-    const ctx = returnContextRef.current;
-    setSelectedTaskId(null);
-    setSubpage(ctx.subpage);
-    if (ctx.myTasksTab) {
-      setMyTasksTab(ctx.myTasksTab);
-    }
-    requestAnimationFrame(() => {
-      window.scrollTo({ top: ctx.scrollY, behavior: "instant" });
-    });
-  };
-
   const myTasksActiveCount =
     (participations?.counts.in_progress ?? 0) + (participations?.counts.in_review ?? 0);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Shared Resident Navigation: Задания | Мои задания | Награды */}
       <nav
         aria-label="Навигация кабинета жителя"
-        className="grid grid-cols-3 gap-1.5 rounded-2xl border border-[var(--kzn-border)] bg-[var(--kzn-surface)] p-1.5 shadow-[var(--kzn-shadow-m)] sm:inline-flex sm:gap-2"
+        className="grid grid-cols-3 gap-1.5 rounded-2xl border border-[var(--kzn-border)] bg-[var(--kzn-surface)] p-1.5 shadow-[var(--kzn-shadow-m)] sm:gap-2"
       >
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedTaskId(null);
-            setSubpage("catalog");
-          }}
-          className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+        <a
+          href="/tasks"
+          aria-current={subpage === "catalog" && selectedTaskId === null ? "page" : undefined}
+          className={`flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-1 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
             subpage === "catalog" && selectedTaskId === null
               ? "bg-[var(--kzn-blue)] text-white"
               : "text-[var(--kzn-navy)] hover:bg-[var(--kzn-cell-hover)]"
           }`}
         >
-          <Compass className="h-4 w-4 shrink-0" />
-          <span className="truncate">Задания</span>
-        </button>
+          <Compass aria-hidden="true" className="hidden h-4 w-4 shrink-0 sm:block" />
+          <span>Задания</span>
+        </a>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedTaskId(null);
-            setSubpage("my_tasks");
-          }}
-          className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+        <a
+          href="/my-tasks"
+          aria-current={subpage === "my_tasks" && selectedTaskId === null ? "page" : undefined}
+          className={`flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-1 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
             subpage === "my_tasks" && selectedTaskId === null
               ? "bg-[var(--kzn-blue)] text-white"
               : "text-[var(--kzn-navy)] hover:bg-[var(--kzn-cell-hover)]"
           }`}
         >
-          <ClipboardCheck className="h-4 w-4 shrink-0" />
-          <span className="truncate">Мои задания</span>
+          <ClipboardCheck aria-hidden="true" className="hidden h-4 w-4 shrink-0 sm:block" />
+          <span>Мои задания</span>
           {myTasksActiveCount > 0 && (
             <span
               className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
@@ -138,31 +109,28 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
               {myTasksActiveCount}
             </span>
           )}
-        </button>
+        </a>
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedTaskId(null);
-            setSubpage("rewards");
-          }}
-          className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+        <a
+          href="/rewards"
+          aria-current={subpage === "rewards" ? "page" : undefined}
+          className={`flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-1 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
             subpage === "rewards" && selectedTaskId === null
               ? "bg-[var(--kzn-blue)] text-white"
               : "text-[var(--kzn-navy)] hover:bg-[var(--kzn-cell-hover)]"
           }`}
         >
-          <Award className="h-4 w-4 shrink-0" />
-          <span className="truncate">Награды</span>
-        </button>
+          <Award aria-hidden="true" className="hidden h-4 w-4 shrink-0 sm:block" />
+          <span>Награды</span>
+        </a>
       </nav>
 
       {/* Active view or Task Detail */}
       {selectedTaskId !== null ? (
         <TaskDetailView
           taskId={selectedTaskId}
-          backLabel="Назад к заданиям"
-          onBack={handleBackFromDetail}
+          backLabel={subpage === "my_tasks" ? "Назад к моим заданиям" : "Назад к заданиям"}
+          onBack={() => returnToPage(subpage === "my_tasks" ? myTasksPath(myTasksTab) : catalogPath(catalogFilter))}
           onDataChange={() => {
             load();
             onDataChange();
@@ -170,19 +138,21 @@ export function ResidentPage({ refreshTick, onDataChange }: Props) {
         />
       ) : subpage === "catalog" ? (
         <CatalogView
+          listRef={catalogListRef}
           tasks={tasks}
           filter={catalogFilter}
-          onFilterChange={setCatalogFilter}
-          onOpenTask={openFromCatalog}
+          onFilterChange={(filter) => window.location.assign(catalogPath(filter))}
+          onOpenTask={(taskId) => window.location.assign(catalogPath(catalogFilter, taskId))}
           participationMap={participationMap}
         />
       ) : subpage === "my_tasks" ? (
         <MyTasksView
           data={participations}
           activeTab={myTasksTab}
-          onTabChange={setMyTasksTab}
-          onOpenTask={openFromMyTasks}
-          onGoToCatalog={() => setSubpage("catalog")}
+          onTabChange={(bucket) => {
+            if (bucket !== myTasksTab) window.location.assign(myTasksPath(bucket));
+          }}
+          onGoToCatalog={() => window.location.assign("/tasks")}
         />
       ) : (
         <RewardsView profile={profile} />
