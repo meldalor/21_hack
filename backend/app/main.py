@@ -924,6 +924,9 @@ def list_participations(resident_id: int = Query(1), db: Session = Depends(get_d
 
 @app.post("/api/tasks", status_code=201)
 def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
+    organizer = db.get(User, payload.organizer_id)
+    if organizer is None or organizer.role != "organizer":
+        raise HTTPException(status_code=422, detail="Выберите организацию для задания.")
     normalized = _validate_and_normalize_task_payload(payload)
 
     poll_json = (
