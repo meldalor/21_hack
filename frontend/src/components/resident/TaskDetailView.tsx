@@ -27,7 +27,6 @@ import {
   formatStartTimeHuman,
   formatVerificationMode,
 } from "../../utils/taskFormat";
-import { AgentTraceBox } from "../AgentTraceBox";
 import { KazanMap } from "./KazanMap";
 
 interface Props {
@@ -328,13 +327,11 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
               className="max-h-56 rounded-xl border border-[var(--kzn-border)] object-cover"
             />
           )}
-          <AgentTraceBox
-            title="Статус автоматической проверки"
-            summary={latestSub.ai_summary}
-            verdict={latestSub.ai_verdict}
-            confidence={latestSub.ai_confidence}
-            trace={latestSub.ai_trace}
-          />
+          <p className="text-xs text-[var(--kzn-muted)]">
+            {effStatus === "escalated_moderator"
+              ? "Отчёт передан на дополнительную проверку модератору."
+              : "Отчёт отправлен и находится на проверке у организатора."}
+          </p>
         </section>
       )}
 
