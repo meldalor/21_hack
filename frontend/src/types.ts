@@ -11,12 +11,19 @@ export interface User {
   points_balance: number;
 }
 
+export interface AgentCriterionCheck {
+  label: string;
+  status: "pass" | "warn" | "fail" | "uncertain";
+  detail: string;
+}
+
 export interface AgentTraceStep {
   step: number;
   tool: string;
   status: "ok" | "warn" | "fail";
   detail: string;
   duration_ms?: number;
+  checks?: AgentCriterionCheck[];
 }
 
 export interface TaskPrecheck {

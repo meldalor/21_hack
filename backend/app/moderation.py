@@ -73,13 +73,13 @@ def _get_gigachat_token() -> str | None:
     return None
 
 
-def _call_gigachat_json(system_prompt: str, user_prompt: str) -> dict[str, Any] | None:
+def _call_gigachat_json(system_prompt: str, user_prompt: str, max_tokens: int = 650) -> dict[str, Any] | None:
     token = _get_gigachat_token()
     if not token:
         return None
-    model = os.getenv("GIGACHAT_MODEL", "GigaChat").strip()
+    model = os.getenv("GIGACHAT_MODEL", "GigaChat-2").strip()
     try:
-        with httpx.Client(verify=False, timeout=12.0) as client:
+        with httpx.Client(verify=False, timeout=14.0) as client:
             resp = client.post(
                 "https://gigachat.devices.sberbank.ru/api/v1/chat/completions",
                 headers={
@@ -90,7 +90,7 @@ def _call_gigachat_json(system_prompt: str, user_prompt: str) -> dict[str, Any] 
                 json={
                     "model": model,
                     "temperature": 0.1,
-                    "max_tokens": 350,
+                    "max_tokens": max_tokens,
                     "messages": [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
@@ -105,6 +105,62 @@ def _call_gigachat_json(system_prompt: str, user_prompt: str) -> dict[str, Any] 
     except Exception:
         return None
     return None
+
+
+def _extract_task_criteria(task: Task) -> list[str]:
+    try:
+        raw = json.loads(task.criteria_json or "[]")
+        items = [str(c).strip() for c in raw if str(c).strip()]
+        if items:
+            return items
+    except json.JSONDecodeError:
+        pass
+    fallback = [part.strip() for part in re.split(r"[;\n]+", task.conditions or "") if part.strip()]
+    return fallback or ["Выполнены условия задания"]
+
+
+def _check_points_reasonableness(task: Task) -> tuple[str, str]:
+    duration = task.duration_minutes or 15
+    if task.points > 2000 or (task.location_type == "online" and duration <= 20 and task.points > 500):
+        return (
+            "warn",
+            f"Награда {task.points} б. выглядит завышенной для формата «{task.location_type}» ({duration} мин) — стоит проверить.",
+        )
+    return ("pass", f"Награда {task.points} б. соразмерна формату и объёму задания.")
+
+
+def _split_criteria_for_agent(criteria: list[str]) -> tuple[list[str], list[str]]:
+    """Split criteria into content criteria for LLM and system policy notes already handled by tools #2-#3."""
+    content: list[str] = []
+    system_notes: list[str] = []
+    policy_markers = ("возвращаются автоматически", "возвращается при", "отклоняется автоматически", "дубли возвращ")
+    for c in criteria:
+        low = c.lower()
+        if any(m in low for m in policy_markers):
+            system_notes.append(c)
+        else:
+            content.append(c)
+    if not content:
+        return criteria, []
+    return content, system_notes
+
+
+def _normalize_checks(raw_checks: Any, allowed_statuses: set[str]) -> list[dict[str, str]]:
+    if not isinstance(raw_checks, list):
+        return []
+    result: list[dict[str, str]] = []
+    for item in raw_checks:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or item.get("criterion") or item.get("aspect") or "").strip()
+        status = str(item.get("status") or "").strip().lower()
+        detail = str(item.get("detail") or item.get("reason") or "").strip()
+        if not label:
+            continue
+        if status not in allowed_statuses:
+            status = "uncertain" if "uncertain" in allowed_statuses else "warn"
+        result.append({"label": label[:120], "status": status, "detail": detail[:160] or "Проверено агентом."})
+    return result
 
 
 def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
@@ -196,7 +252,7 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
         }
     )
 
-    # Step 3: policy & clarity audit (GigaChat with deterministic fallback)
+    # Step 3: decomposed policy, points & clarity audit (GigaChat with deterministic fallback)
     t2 = time.perf_counter()
     combined = f"{task.title} {task.description} {task.conditions} {task.steps_instructions}"
     prohibited_err = find_prohibited_content(combined)
@@ -204,33 +260,80 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
     if prohibited_err:
         issues.append(prohibited_err)
 
+    pts_status, pts_detail = _check_points_reasonableness(task)
+    criteria_list = _extract_task_criteria(task)
+    criteria_block = "\n".join(f"{idx}. {c}" for idx, c in enumerate(criteria_list, start=1))
+
     llm_data = _call_gigachat_json(
         system_prompt=(
-            "Ты ИИ-модератор городского портала «Моя Казань». Оцени заявку на городское задание "
-            "(без персональных данных). Верни строго JSON: "
-            '{"verdict":"approve"|"needs_fix","confidence":0.0-1.0,"summary":"кратко до 140 символов","suggested_comment":"комментарий модератору"}.'
+            "Ты ИИ-агент премодерации городского портала «Моя Казань». "
+            "Декомпозируй проверку заявки организатора ровно на 3 оси: "
+            "1) «Критерии проверки» (измеримы и понятны ли жителю), "
+            "2) «Соразмерность баллов» (адекватна ли награда трудозатратам), "
+            "3) «Согласованность и регламент» (нет ли противоречий, рекламы или запроса ПДн). "
+            "Верни строго JSON без пояснений вне JSON: "
+            '{"aspect_checks":[{"aspect":"Критерии проверки","status":"pass"|"warn"|"fail","reason":"до 100 символов"},'
+            '{"aspect":"Соразмерность баллов","status":"pass"|"warn"|"fail","reason":"до 100 символов"},'
+            '{"aspect":"Согласованность и регламент","status":"pass"|"warn"|"fail","reason":"до 100 символов"}],'
+            '"verdict":"approve"|"needs_fix","confidence":0.0-1.0,"summary":"кратко до 140 символов","suggested_comment":"комментарий модератору"}.'
         ),
         user_prompt=(
             f"Название: {task.title}\nОписание: {task.description}\n"
+            f"Формат места: {task.location_type}\n"
+            f"Примерная длительность (мин): {task.duration_minutes or 'не указана'}\n"
             f"Порядок выполнения: {task.steps_instructions}\n"
-            f"Критерии проверки: {criteria or task.conditions}\nБаллы: {task.points}\n"
-            f"Способ проверки: {task.verification_mode}\nНайденные системные замечания: {issues}"
+            f"Критерии проверки:\n{criteria_block}\n"
+            f"Баллы: {task.points}\nСпособ проверки: {task.verification_mode}\n"
+            f"Системные замечания: {issues or 'нет'}"
         ),
     )
 
+    fallback_aspects = [
+        {
+            "label": "Критерии проверки",
+            "status": "pass" if len(criteria_list) >= 1 and all(len(c) >= 8 for c in criteria_list) else "warn",
+            "detail": (
+                f"Задано {len(criteria_list)} измеримых критериев проверки."
+                if len(criteria_list) >= 1 and all(len(c) >= 8 for c in criteria_list)
+                else "Критерии стоит сформулировать конкретнее."
+            ),
+        },
+        {
+            "label": "Соразмерность баллов",
+            "status": pts_status,
+            "detail": pts_detail,
+        },
+        {
+            "label": "Согласованность и регламент",
+            "status": "fail" if prohibited_err else ("warn" if issues else "pass"),
+            "detail": (
+                prohibited_err
+                if prohibited_err
+                else ("Есть системные замечания к параметрам заявки." if issues else "Противоречий, рекламы и запроса ПДн не выявлено.")
+            ),
+        },
+    ]
+
     if llm_data and llm_data.get("verdict") in ("approve", "needs_fix"):
         source = "gigachat"
-        verdict = "needs_fix" if issues else llm_data["verdict"]
+        parsed_aspects = _normalize_checks(llm_data.get("aspect_checks"), {"pass", "warn", "fail"})
+        aspect_checks = parsed_aspects if len(parsed_aspects) >= 2 else fallback_aspects
+        has_fail_aspect = any(c["status"] == "fail" for c in aspect_checks)
+        verdict = "needs_fix" if (issues or has_fail_aspect) else llm_data["verdict"]
         confidence = float(llm_data.get("confidence", 0.88))
         summary = str(llm_data.get("summary", "Проверено GigaChat."))
         suggested_comment = str(llm_data.get("suggested_comment", ""))
     else:
         source = "local_fallback"
+        aspect_checks = fallback_aspects
         verdict = "needs_fix" if issues else "approve"
         confidence = 0.91 if not issues else 0.86
         if issues:
             summary = "Требуется доработка заявки перед публикацией."
             suggested_comment = "Пожалуйста, исправьте замечания: " + " ".join(issues)
+        elif pts_status == "warn":
+            summary = "Заявка оформлена корректно, но модератору стоит проверить размер награды."
+            suggested_comment = pts_detail
         else:
             summary = "Заявка соответствует регламенту «Моя Казань», критерии проверки понятны."
             suggested_comment = "Можно согласовать к публикации."
@@ -239,13 +342,14 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
         {
             "step": 3,
             "tool": "policy_and_clarity_audit",
-            "status": "ok" if verdict == "approve" else "warn",
+            "status": "ok" if verdict == "approve" and pts_status == "pass" else "warn",
             "detail": f"[{source}] {summary} (уверенность {int(confidence * 100)}%).",
+            "checks": aspect_checks,
             "duration_ms": round((time.perf_counter() - t2) * 1000, 1),
         }
     )
 
-    risk_level = "high" if found_spam else ("medium" if issues else "low")
+    risk_level = "high" if found_spam else ("medium" if (issues or pts_status == "warn" or verdict == "needs_fix") else "low")
     return {
         "verdict": verdict,
         "confidence": round(confidence, 2),
@@ -533,31 +637,109 @@ def run_submission_verification(
         }
     )
 
-    # Step 4: semantic relevance check via GigaChat or deterministic fallback
+    # Step 4: decompose task into content criteria (for LLM) & system criteria (already verified by tools #2-#3)
+    t_decomp = time.perf_counter()
+    criteria_list = _extract_task_criteria(task)
+    content_criteria, system_criteria = _split_criteria_for_agent(criteria_list)
+    criteria_preview = "; ".join(f"«{c[:60]}»" for c in content_criteria[:4])
+    decomp_note = (
+        f" (+ {len(system_criteria)} системн. проверены на шагах #2–#3)" if system_criteria else ""
+    )
+    trace.append(
+        {
+            "step": 4,
+            "tool": "decompose_task_criteria",
+            "status": "ok",
+            "detail": f"Выделено {len(content_criteria)} содержательных критериев: {criteria_preview}{decomp_note}.",
+            "duration_ms": round((time.perf_counter() - t_decomp) * 1000, 1),
+        }
+    )
+
+    # Step 5: criterion-by-criterion semantic verification via GigaChat or deterministic fallback
     t3 = time.perf_counter()
+    criteria_numbered = "\n".join(f"{idx}. {c}" for idx, c in enumerate(content_criteria, start=1))
     llm_data = _call_gigachat_json(
         system_prompt=(
             "Ты ИИ-агент верификации отчётов жителей на городском портале «Моя Казань». "
-            "Сопоставь отчёт с условиями задания (персональных данных нет). Верни строго JSON: "
-            '{"verdict":"approve"|"needs_human"|"needs_revision","confidence":0.0-1.0,"reasoning":"краткое объяснение до 150 символов"}.'
+            "Проверь отчёт жителя строго ПО КАЖДОМУ пронумерованному критерию ниже (не добавляй лишних критериев). "
+            "Статусы критерия: pass (подтверждено в тексте отчёта), fail (явно не выполнено или отчёт не по теме), "
+            "uncertain (недостаточно деталей или требуется визуальная проверка фото человеком). "
+            "Правила итога: если все критерии pass — ставь verdict=\"approve\" и confidence>=0.9; "
+            "если хотя бы один критерий явно fail — ставь verdict=\"needs_revision\"; "
+            "иначе — verdict=\"needs_human\". "
+            "Верни строго JSON без текста вне JSON: "
+            '{"criteria_checks":[{"criterion":"текст критерия","status":"pass"|"fail"|"uncertain","reason":"до 90 символов"}],'
+            '"verdict":"approve"|"needs_human"|"needs_revision","confidence":0.0-1.0,"reasoning":"краткий итог до 150 символов"}.'
         ),
         user_prompt=(
-            f"Задание: {task.title}\nУсловия и критерии: {task.conditions}\n"
-            f"Отчёт жителя: {cleaned_text}\nПрикреплено фото: {'да' if photo_path else 'нет'}"
+            f"Задание: {task.title}\n"
+            f"Описание: {task.description}\n"
+            f"Инструкция: {task.steps_instructions}\n"
+            f"Проверяемые критерии ({len(content_criteria)} шт.):\n{criteria_numbered}\n"
+            f"Отчёт жителя: {cleaned_text}\n"
+            f"Фото прикреплено: {'да' if photo_path else 'нет'} (обязательно: {'да' if task.requires_photo else 'нет'})"
         ),
     )
 
+    report_tokens = _tokenize(cleaned_text)
+    task_tokens = _tokenize(f"{task.title} {task.description} {task.conditions}")
+    has_details = len(cleaned_text) >= 40 and len(report_tokens) >= 6
+
+    system_checks = [
+        {
+            "label": crit,
+            "status": "pass",
+            "detail": "Подтверждено инструментами #2–#3 (полнота текста и SHA-256 анти-дубль).",
+        }
+        for crit in system_criteria
+    ]
+
+    def _build_fallback_criteria_checks() -> list[dict[str, str]]:
+        items: list[dict[str, str]] = []
+        for crit in content_criteria:
+            low = crit.lower()
+            if "фото" in low:
+                if photo_path:
+                    items.append({"label": crit, "status": "pass", "detail": "Фотография приложена к отчёту."})
+                elif task.requires_photo:
+                    items.append({"label": crit, "status": "fail", "detail": "Обязательная фотография отсутствует."})
+                else:
+                    items.append({"label": crit, "status": "pass", "detail": "Фото для данного задания необязательно."})
+            else:
+                crit_tokens = _tokenize(crit)
+                overlap = len((crit_tokens | task_tokens) & report_tokens)
+                if has_details and (overlap >= 1 or photo_path):
+                    items.append({"label": crit, "status": "pass", "detail": "В тексте отчёта подтверждены детали по этому критерию."})
+                elif len(cleaned_text) >= 25:
+                    items.append({"label": crit, "status": "uncertain", "detail": "Недостаточно явных деталей для автоподтверждения."})
+                else:
+                    items.append({"label": crit, "status": "uncertain", "detail": "Слишком мало контекста — нужна ручная проверка."})
+        return items
+
     if llm_data and llm_data.get("verdict") in ("approve", "needs_human", "needs_revision"):
         source = "gigachat"
+        parsed_checks = _normalize_checks(llm_data.get("criteria_checks"), {"pass", "fail", "uncertain"})[: len(content_criteria)]
+        content_checks = parsed_checks if parsed_checks else _build_fallback_criteria_checks()
+        criteria_checks = content_checks + system_checks
         verdict = llm_data["verdict"]
         confidence = float(llm_data.get("confidence", 0.8))
         reasoning = str(llm_data.get("reasoning", "Оценено GigaChat."))
+
+        failed_items = [c for c in content_checks if c["status"] == "fail"]
+        uncertain_items = [c for c in content_checks if c["status"] == "uncertain"]
+        if failed_items and verdict != "needs_revision":
+            verdict = "needs_revision"
+            confidence = max(confidence, 0.88)
+            reasoning = f"Не выполнен критерий «{failed_items[0]['label']}»: {failed_items[0]['detail']}"
+        elif not failed_items and not uncertain_items and all(c["status"] == "pass" for c in content_checks):
+            verdict = "approve"
+            confidence = max(confidence, 0.9)
+        elif uncertain_items and verdict == "approve" and confidence < 0.85:
+            verdict = "needs_human"
     else:
         source = "local_fallback"
-        task_tokens = _tokenize(f"{task.title} {task.description} {task.conditions}")
-        report_tokens = _tokenize(cleaned_text)
+        criteria_checks = _build_fallback_criteria_checks() + system_checks
         overlap = len(task_tokens & report_tokens)
-        has_details = len(cleaned_text) >= 40 and len(report_tokens) >= 6
         if has_details and (overlap >= 1 or photo_path):
             verdict = "approve"
             confidence = 0.89 if photo_path else 0.86
@@ -571,19 +753,22 @@ def run_submission_verification(
             confidence = 0.52
             reasoning = "Недостаточно контекста для уверенного авторешения — передано на ручную проверку."
 
+    passed_cnt = sum(1 for c in criteria_checks if c["status"] == "pass")
+    failed_cnt = sum(1 for c in criteria_checks if c["status"] == "fail")
     trace.append(
         {
-            "step": 4,
-            "tool": "semantic_relevance_eval",
-            "status": "ok" if verdict == "approve" else "warn",
-            "detail": f"[{source}] {reasoning} (уверенность {int(confidence * 100)}%).",
+            "step": 5,
+            "tool": "verify_criteria_eval",
+            "status": "ok" if verdict == "approve" else ("fail" if failed_cnt > 0 else "warn"),
+            "detail": f"[{source}] Проверено критериев: {passed_cnt}/{len(criteria_checks)}. {reasoning} (уверенность {int(confidence * 100)}%).",
+            "checks": criteria_checks,
             "duration_ms": round((time.perf_counter() - t3) * 1000, 1),
         }
     )
 
-    # Step 5: routing decision — all human-review reports go to the task organizer first
+    # Step 6: routing decision — synthesize criterion checks and route to auto or organizer
     if task.verification_mode == "ai_assist":
-        if verdict == "approve" and confidence >= 0.85:
+        if verdict == "approve" and confidence >= 0.85 and failed_cnt == 0:
             final_status = "approved"
             auto_processed = True
             comment = (
@@ -594,7 +779,12 @@ def run_submission_verification(
         elif verdict == "needs_revision":
             final_status = "needs_revision"
             auto_processed = True
-            comment = f"Возвращено на доработку ИИ-агентом: {reasoning}"
+            failed_details = "; ".join(f"«{c['label']}» ({c['detail']})" for c in criteria_checks if c["status"] == "fail")
+            comment = (
+                f"Возвращено на доработку: не выполнены критерии — {failed_details}."
+                if failed_details
+                else f"Возвращено на доработку: {reasoning}"
+            )
         else:
             final_status = "pending_organizer"
             auto_processed = False
@@ -606,10 +796,11 @@ def run_submission_verification(
 
     trace.append(
         {
-            "step": 5,
+            "step": 6,
             "tool": "routing_decision",
             "status": "ok",
-            "detail": f"Итоговый маршрут: {final_status}" + (" (без ручного участия)" if auto_processed else " (передано человеку)"),
+            "detail": f"Итоговый маршрут: {final_status} (критерии: {passed_cnt}/{len(criteria_checks)})"
+            + (" — без ручного участия" if auto_processed else " — передано организатору"),
             "duration_ms": 0.2,
         }
     )

@@ -11,6 +11,55 @@ interface Props {
   defaultOpen?: boolean;
 }
 
+const VERDICT_LABELS: Record<string, string> = {
+  approve: "Рекомендовано одобрить",
+  needs_human: "Нужна проверка человека",
+  needs_revision: "На доработку",
+  needs_fix: "Нужны правки заявки",
+  duplicate_detected: "Обнаружен дубль",
+  auto_approved_poll: "Автоподтверждено (опрос)",
+  auto_approved_code: "Автоподтверждено (код)",
+  incomplete_report: "Неполный отчёт",
+  incomplete_poll: "Неполный опрос",
+  invalid_code: "Неверный код",
+  code_already_used: "Код уже использован",
+};
+
+const RISK_LABELS: Record<string, string> = {
+  low: "низкий риск",
+  medium: "средний риск",
+  high: "высокий риск",
+};
+
+const TOOL_LABELS: Record<string, string> = {
+  check_required_fields: "Проверка полей",
+  check_duplicate_tasks: "Поиск дублей заданий",
+  policy_and_clarity_audit: "Аудит по 3 осям",
+  check_idempotency: "Защита от повтора",
+  verify_embedded_poll: "Проверка мини-опроса",
+  verify_offline_code: "Проверка кода",
+  check_report_completeness: "Полнота отчёта",
+  check_antifraud_duplicates: "Анти-фрод (SHA-256 и текст)",
+  decompose_task_criteria: "Декомпозиция критериев",
+  verify_criteria_eval: "Оценка по критериям",
+  semantic_relevance_eval: "Семантическая оценка",
+  routing_decision: "Маршрутизация",
+};
+
+function formatVerdictBadge(raw: string): string {
+  const parts = raw.split(" · ");
+  const formatted = parts.map((part) => {
+    const trimmed = part.trim();
+    if (VERDICT_LABELS[trimmed]) return VERDICT_LABELS[trimmed];
+    if (trimmed.startsWith("риск ")) {
+      const level = trimmed.slice(5).trim();
+      return RISK_LABELS[level] ?? trimmed;
+    }
+    return trimmed;
+  });
+  return formatted.join(" · ");
+}
+
 export function AgentTraceBox({
   title = "Анализ ИИ-агента",
   summary,
@@ -32,8 +81,8 @@ export function AgentTraceBox({
             <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-800">
               <span>{title}</span>
               {verdict && (
-                <span className="rounded-full bg-white px-2 py-0.5 text-xs font-medium text-teal-800 border border-teal-200">
-                  {verdict}
+                <span className="rounded-full border border-teal-200 bg-white px-2 py-0.5 text-xs font-medium text-teal-800">
+                  {formatVerdictBadge(verdict)}
                 </span>
               )}
               {typeof confidence === "number" && (
@@ -58,20 +107,46 @@ export function AgentTraceBox({
       </div>
 
       {open && trace.length > 0 && (
-        <ol className="mt-2.5 space-y-1.5 border-t border-teal-200/70 pt-2.5">
+        <ol className="mt-2.5 space-y-2 border-t border-teal-200/70 pt-2.5">
           {trace.map((step) => (
             <li key={`${step.step}-${step.tool}`} className="flex items-start gap-2 text-xs text-slate-700">
               {step.status === "ok" && <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--kzn-green)]" />}
               {step.status === "warn" && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--kzn-warn)]" />}
               {step.status === "fail" && <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--kzn-danger)]" />}
-              <div>
-                <span className="font-mono font-semibold text-slate-800">
-                  #{step.step} {step.tool}
-                </span>
-                {typeof step.duration_ms === "number" && (
-                  <span className="ml-1.5 text-slate-400">({step.duration_ms} мс)</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-slate-800">
+                    #{step.step} {TOOL_LABELS[step.tool] ?? step.tool}
+                  </span>
+                  <span className="rounded bg-white/80 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
+                    {step.tool}
+                  </span>
+                  {typeof step.duration_ms === "number" && (
+                    <span className="text-slate-400">({step.duration_ms} мс)</span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-slate-600">{step.detail}</div>
+
+                {step.checks && step.checks.length > 0 && (
+                  <ul className="mt-1.5 space-y-1 rounded-lg border border-teal-200/60 bg-white/80 p-2">
+                    {step.checks.map((chk, idx) => (
+                      <li key={idx} className="flex items-start gap-1.5 text-[11px] leading-snug">
+                        {chk.status === "pass" && (
+                          <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-[var(--kzn-green)]" />
+                        )}
+                        {(chk.status === "warn" || chk.status === "uncertain") && (
+                          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-[var(--kzn-warn)]" />
+                        )}
+                        {chk.status === "fail" && (
+                          <XCircle className="mt-0.5 h-3 w-3 shrink-0 text-[var(--kzn-danger)]" />
+                        )}
+                        <span className="text-slate-700">
+                          <span className="font-semibold text-slate-800">{chk.label}:</span> {chk.detail}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
-                <div className="text-slate-600">{step.detail}</div>
               </div>
             </li>
           ))}

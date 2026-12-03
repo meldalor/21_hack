@@ -283,3 +283,67 @@ def test_pre_submission_validation_blocks_invalid_tasks_and_reports():
             client.post("/api/tasks/3/submit", data={"resident_id": "1", "submitted_code": " "}).status_code
             == 422
         )
+
+
+def test_agent_decomposition_checks_for_tasks_and_reports():
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+
+        # 1. Seeded moderator queue & organizer reports all include structured agent checks
+        mod_tasks = client.get("/api/tasks", params={"role": "moderator"}).json()
+        pending = [t for t in mod_tasks if t["status"] == "pending_moderation"]
+        assert len(pending) >= 2
+        for t in pending:
+            assert t["ai_precheck"] is not None
+            audit_step = next(s for s in t["ai_precheck"]["trace"] if s["tool"] == "policy_and_clarity_audit")
+            assert len(audit_step.get("checks", [])) == 3
+
+        seeded_subs = client.get("/api/submissions").json()
+        assert len(seeded_subs) >= 2
+        for s in seeded_subs:
+            assert s["ai_summary"]
+            eval_step = next(st for st in s["ai_trace"] if st["tool"] == "verify_criteria_eval")
+            assert len(eval_step.get("checks", [])) >= 2
+
+        # 2. High-points short online task triggers warning on points reasonableness axis
+        high_pts = client.post(
+            "/api/tasks",
+            json={
+                "organizer_id": 2,
+                "title": "Короткий онлайн-тест интерфейса",
+                "description": "Проверьте главную страницу портала и опишите впечатления.",
+                "category": "monitoring",
+                "location_type": "online",
+                "schedule_mode": "flexible",
+                "report_deadline_at": "2026-12-30T20:00+03:00",
+                "duration_minutes": 10,
+                "steps_instructions": "Откройте главную страницу и напишите короткий отзыв.",
+                "criteria": ["Указан проверенный раздел", "Описаны найденные недочёты"],
+                "points": 3000,
+                "is_one_time": True,
+                "verification_mode": "manual",
+            },
+        )
+        assert high_pts.status_code == 201
+        pre = high_pts.json()["ai_precheck"]
+        audit = next(s for s in pre["trace"] if s["tool"] == "policy_and_clarity_audit")
+        pts_axis = next(c for c in audit["checks"] if "балл" in c["label"].lower())
+        assert pts_axis["status"] == "warn"
+        assert pre["risk_level"] == "medium"
+
+        # 3. Resident report verification produces explicit criterion decomposition + per-criterion checks
+        sub_resp = client.post(
+            "/api/tasks/4/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Проверил освещение и скамейки во дворе на ул. Пушкина 12: все фонари горят, скамейки исправны.",
+            },
+        )
+        assert sub_resp.status_code == 201
+        trace = sub_resp.json()["submission"]["ai_trace"]
+        tools = [st["tool"] for st in trace]
+        assert "decompose_task_criteria" in tools
+        assert "verify_criteria_eval" in tools
+        eval_step = next(st for st in trace if st["tool"] == "verify_criteria_eval")
+        assert len(eval_step["checks"]) == 3
+        assert all(c["status"] == "pass" for c in eval_step["checks"])
