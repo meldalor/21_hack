@@ -1,0 +1,182 @@
+import os
+import tempfile
+
+_tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+_tmp_db.close()
+os.environ.setdefault("DATABASE_URL", f"sqlite:///{_tmp_db.name}")
+os.environ["GIGACHAT_AUTH_KEY"] = ""
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.main import app  # noqa: E402
+
+
+def test_resubmitting_same_photo_after_needs_revision_is_not_duplicate():
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+        photo_bytes = b"\x89PNG\r\n\x1a\nsame-photo-for-revision-test"
+
+        # 1. Resident submits report with photo -> routed to organizer
+        s1 = client.post(
+            "/api/tasks/1/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Участвовал в субботнике в парке Горького, убрал листву у входа.",
+            },
+            files={"photo": ("park1.png", photo_bytes, "image/png")},
+        )
+        assert s1.status_code == 201
+        sub1 = s1.json()["submission"]
+        assert sub1["status"] == "pending_organizer"
+        assert sub1["duplicate_flag"] is False
+
+        # 2. Organizer returns for revision
+        rev = client.patch(
+            f"/api/submissions/{sub1['id']}/review",
+            json={"decision": "needs_revision", "comment": "Укажите, какую именно аллею убрали."},
+        )
+        assert rev.status_code == 200
+        assert rev.json()["submission"]["status"] == "needs_revision"
+
+        # 3. Resident fixes text and attaches THE EXACT SAME photo -> NOT flagged as duplicate!
+        s2 = client.post(
+            "/api/tasks/1/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Участвовал в субботнике в парке Горького на центральной аллее у главного входа.",
+            },
+            files={"photo": ("park1.png", photo_bytes, "image/png")},
+        )
+        assert s2.status_code == 201
+        sub2 = s2.json()["submission"]
+        assert sub2["duplicate_flag"] is False
+        assert sub2["status"] == "pending_organizer"
+
+        # 4. Another resident (id=4) tries to reuse the SAME photo -> IS flagged as duplicate,
+        # and routed to organizer (NOT directly to moderator!)
+        s_other = client.post(
+            "/api/tasks/1/submit",
+            data={
+                "resident_id": "4",
+                "report_text": "Я тоже якобы убирал центральную аллею парка имени Горького сегодня утром.",
+            },
+            files={"photo": ("stolen.png", photo_bytes, "image/png")},
+        )
+        assert s_other.status_code == 201
+        sub_other = s_other.json()["submission"]
+        assert sub_other["duplicate_flag"] is True
+        assert sub_other["status"] == "pending_organizer"
+
+
+def test_ai_assist_low_confidence_goes_to_organizer_not_moderator():
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+        # Task 4 is ai_assist; short borderline report (~22 chars) gets low confidence -> must go to organizer
+        resp = client.post(
+            "/api/tasks/4/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Посмотрел двор, всё норм.",
+            },
+        )
+        assert resp.status_code == 201
+        sub = resp.json()["submission"]
+        assert sub["status"] == "pending_organizer"
+
+
+def test_organizer_edit_resends_to_moderation_and_complete_closes_task():
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+
+        # Edit an already approved task (id=1) -> must return to pending_moderation
+        edit_resp = client.put(
+            "/api/tasks/1",
+            json={
+                "organizer_id": 2,
+                "title": "Субботник в парке имени Горького (обновлено)",
+                "description": "Обновлённое описание субботника в парке Горького.",
+                "category": "subbotnik",
+                "location_type": "address",
+                "address_raw": "Парк имени Горького (ул. Николая Ершова, 5)",
+                "schedule_mode": "fixed",
+                "event_start_at": "2026-12-20T10:00+03:00",
+                "event_end_at": "2026-12-20T11:30+03:00",
+                "report_deadline_at": "2026-12-20T20:00+03:00",
+                "duration_minutes": 60,
+                "max_participants": 80,
+                "steps_instructions": "Придите в 10:00 и помогите убрать аллею.",
+                "criteria": ["Указан участок парка", "Описан результат"],
+                "points": 25,
+                "is_one_time": True,
+                "requires_photo": False,
+                "verification_mode": "manual",
+            },
+        )
+        assert edit_resp.status_code == 200
+        assert edit_resp.json()["status"] == "pending_moderation"
+
+        # Hidden from resident until re-approved
+        res_ids = {t["id"] for t in client.get("/api/tasks", params={"role": "resident", "resident_id": 1}).json()}
+        assert 1 not in res_ids
+
+        # Re-approve -> resident 1 starts & submits report (in review), resident 4 only starts
+        client.patch("/api/tasks/1/moderate", json={"decision": "approved", "comment": "Ок"})
+        client.post("/api/tasks/1/start", json={"resident_id": 1})
+        client.post("/api/tasks/1/start", json={"resident_id": 4})
+        client.post(
+            "/api/tasks/1/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Убрал центральную аллею парка имени Горького и вынес мешки к точке сбора.",
+            },
+        )
+
+        # Organizer marks task as completed
+        comp = client.patch("/api/tasks/1/complete")
+        assert comp.status_code == 200
+        assert comp.json()["status"] == "completed"
+
+        # Editing completed task is rejected
+        assert client.put("/api/tasks/1", json=edit_resp.json()).status_code in (400, 422)
+
+        # Completed task disappears from catalog and blocks new starts
+        res_ids_after = {t["id"] for t in client.get("/api/tasks", params={"role": "resident", "resident_id": 4}).json()}
+        assert 1 not in res_ids_after
+        assert client.post("/api/tasks/1/start", json={"resident_id": 4}).status_code == 400
+
+        # Resident 1's submitted report stays in "in_review"; Resident 4 (no report) moves to "archive"
+        p1 = client.get("/api/participations", params={"resident_id": 1}).json()
+        assert p1["counts"]["in_review"] == 1
+        p4 = client.get("/api/participations", params={"resident_id": 4}).json()
+        assert p4["counts"]["archive"] == 1
+        assert p4["archive"][0]["effective_status"] == "expired"
+
+
+def test_resident_catalog_hides_completed_one_time_and_active_tasks():
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+
+        # Initially task 2 (one-time poll) is in catalog for both resident 1 and resident 4
+        cat1_before = {t["id"] for t in client.get("/api/tasks", params={"role": "resident", "resident_id": 1}).json()}
+        assert 2 in cat1_before
+
+        # Resident 1 starts and completes task 2 (auto-approved poll -> archive)
+        client.post("/api/tasks/2/start", json={"resident_id": 1})
+        client.post(
+            "/api/tasks/2/submit",
+            data={
+                "resident_id": "1",
+                "poll_answers": '{"q1":"Парк Урам","q2":"Велодорожки и парковки","q3":"5 — отлично"}',
+            },
+        )
+
+        # Task 2 MUST NOT appear in resident 1's catalog, only in their archive
+        cat1_after = {t["id"] for t in client.get("/api/tasks", params={"role": "resident", "resident_id": 1}).json()}
+        assert 2 not in cat1_after
+
+        p1 = client.get("/api/participations", params={"resident_id": 1}).json()
+        assert any(item["task_id"] == 2 for item in p1["archive"])
+
+        # Task 2 is STILL available in catalog for resident 4
+        cat4 = {t["id"] for t in client.get("/api/tasks", params={"role": "resident", "resident_id": 4}).json()}
+        assert 2 in cat4
