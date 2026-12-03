@@ -92,6 +92,33 @@ def seed_organizer_examples(db: Session) -> None:
         verification_mode="code",
         offline_codes_json=json.dumps([{"code": code, "used_by": None} for code in ("S21-KZN-101", "S21-KZN-102")]),
         status="pending_moderation",
+        ai_precheck_json=json.dumps(
+            {
+                "verdict": "approve",
+                "confidence": 0.93,
+                "risk_level": "low",
+                "summary": "Заявка «Школы 21» соответствует регламенту: адрес подтверждён, заданы 2 одноразовых кода.",
+                "issues": [],
+                "suggested_comment": "Можно согласовать к публикации.",
+                "source": "agent_precheck",
+                "trace": [
+                    {"step": 1, "tool": "check_required_fields", "status": "ok", "detail": "Поля, 2 критерия, адрес и 2 одноразовых кода (S21-KZN-101..102) заданы корректно."},
+                    {"step": 2, "tool": "check_duplicate_tasks", "status": "ok", "detail": "Дубликатов среди существующих заданий не обнаружено."},
+                    {
+                        "step": 3,
+                        "tool": "policy_and_clarity_audit",
+                        "status": "ok",
+                        "detail": "Аудит по 3 осям пройден (уверенность 93%).",
+                        "checks": [
+                            {"label": "Критерии проверки", "status": "pass", "detail": "Выполнение упражнения и ввод кода ведущего однозначно проверяемы."},
+                            {"label": "Соразмерность баллов", "status": "pass", "detail": "Награда 55 б. соразмерна очному 45-минутному занятию."},
+                            {"label": "Согласованность и регламент", "status": "pass", "detail": "Формат, расписание и адрес согласованы, рекламы и ПДн нет."},
+                        ],
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        ),
     )
     route = _task(
         cycling,
@@ -140,10 +167,69 @@ def seed_organizer_examples(db: Session) -> None:
     )
 
     db.add_all([website, workshop, route, racks, finished])
-    for task, report in [
-        (website, "На главной странице нашла «Мероприятия» в меню. В карточке сразу видно дату, но за адресом пришлось открыть описание."),
-        (route, "Проверила вход на Кремлёвскую набережную со стороны улицы Федосеевской. На развилке у спуска не хватает стрелки к велодорожке."),
-    ]:
+    demo_submissions = [
+        (
+            website,
+            "На главной странице нашла «Мероприятия» в меню. В карточке сразу видно дату, но за адресом пришлось открыть описание.",
+            "Отчёт подробный и закрывает все 3 критерия задания.",
+            0.93,
+            [
+                {"step": 1, "tool": "check_idempotency", "status": "ok", "detail": "Повторных начислений по данному заданию нет."},
+                {"step": 2, "tool": "check_report_completeness", "status": "ok", "detail": "Отчёт содержит 118 симв.."},
+                {"step": 3, "tool": "check_antifraud_duplicates", "status": "ok", "detail": "Дублей фотографий (SHA-256) и повторов текста не выявлено."},
+                {"step": 4, "tool": "decompose_task_criteria", "status": "ok", "detail": "Задание декомпозировано на 3 проверяемых критерия."},
+                {
+                    "step": 5,
+                    "tool": "verify_criteria_eval",
+                    "status": "ok",
+                    "detail": "Проверено критериев: 3/3. Все пункты подтверждены текстом отчёта (уверенность 93%).",
+                    "checks": [
+                        {"label": "Назван раздел портала", "status": "pass", "detail": "Указан раздел «Мероприятия» в главном меню."},
+                        {"label": "Указано, удалось ли найти нужную информацию", "status": "pass", "detail": "Описан результат поиска даты и адреса события."},
+                        {"label": "Приведён конкретный пример", "status": "pass", "detail": "Отмечено, что дата видна в карточке, а адрес — внутри описания."},
+                    ],
+                },
+                {"step": 6, "tool": "routing_decision", "status": "ok", "detail": "Итоговый маршрут: pending_organizer (критерии: 3/3) — передано организатору."},
+            ],
+        ),
+        (
+            route,
+            "Проверила вход на Кремлёвскую набережную со стороны улицы Федосеевской. На развилке у спуска не хватает стрелки к велодорожке.",
+            "Указан конкретный участок маршрута и место, где нужен указатель.",
+            0.91,
+            [
+                {"step": 1, "tool": "check_idempotency", "status": "ok", "detail": "Повторных начислений по данному заданию нет."},
+                {"step": 2, "tool": "check_report_completeness", "status": "ok", "detail": "Отчёт содержит 126 симв.."},
+                {"step": 3, "tool": "check_antifraud_duplicates", "status": "ok", "detail": "Дублей фотографий (SHA-256) и повторов текста не выявлено."},
+                {"step": 4, "tool": "decompose_task_criteria", "status": "ok", "detail": "Задание декомпозировано на 2 проверяемых критерия."},
+                {
+                    "step": 5,
+                    "tool": "verify_criteria_eval",
+                    "status": "ok",
+                    "detail": "Проверено критериев: 2/2. Участок и предложение по навигации указаны (уверенность 91%).",
+                    "checks": [
+                        {"label": "Указан осмотренный участок", "status": "pass", "detail": "Назван вход на Кремлёвскую набережную с ул. Федосеевской."},
+                        {"label": "Назван хотя бы один понятный указатель или место, где его не хватает", "status": "pass", "detail": "Отмечена нехватка стрелки к велодорожке на развилке у спуска."},
+                    ],
+                },
+                {"step": 6, "tool": "routing_decision", "status": "ok", "detail": "Итоговый маршрут: pending_organizer (критерии: 2/2) — передано организатору."},
+            ],
+        ),
+    ]
+    for task, report, summary, conf, trace in demo_submissions:
         db.add(TaskParticipation(task=task, resident=resident))
-        db.add(Submission(task=task, resident=resident, report_text=report, status="pending_organizer"))
+        db.add(
+            Submission(
+                task=task,
+                resident=resident,
+                report_text=report,
+                status="pending_organizer",
+                ai_verdict="approve",
+                ai_confidence=conf,
+                ai_summary=summary,
+                ai_trace_json=json.dumps(trace, ensure_ascii=False),
+                auto_processed=False,
+                duplicate_flag=False,
+            )
+        )
     db.add(PlatformSetting(key=_SEED_KEY, value="true"))

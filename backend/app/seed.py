@@ -298,7 +298,17 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
                 "trace": [
                     {"step": 1, "tool": "check_required_fields", "status": "ok", "detail": "Все обязательные поля и 3 одноразовых кода (KZN-RUN-101..103) заданы."},
                     {"step": 2, "tool": "check_duplicate_tasks", "status": "ok", "detail": "Совпадений с существующими заданиями не обнаружено."},
-                    {"step": 3, "tool": "policy_and_clarity_audit", "status": "ok", "detail": "Низкий риск ручной нагрузки, критерии подтверждения однозначны."},
+                    {
+                        "step": 3,
+                        "tool": "policy_and_clarity_audit",
+                        "status": "ok",
+                        "detail": "Низкий риск ручной нагрузки, критерии подтверждения однозначны.",
+                        "checks": [
+                            {"label": "Критерии проверки", "status": "pass", "detail": "Очное участие и одноразовый код однозначно проверяются системой."},
+                            {"label": "Соразмерность баллов", "status": "pass", "detail": "Награда 30 б. соразмерна 3-часовому очному волонтёрству."},
+                            {"label": "Согласованность и регламент", "status": "pass", "detail": "Противоречий, рекламы и запроса ПДн не выявлено."},
+                        ],
+                    },
                 ],
             },
             ensure_ascii=False,

@@ -32,6 +32,12 @@ export function ShopView({ refreshTick }: { refreshTick: number }) {
   const canRedeem = Boolean(selected && catalog && selected.stock > 0 && selected.cost_points <= catalog.balance);
 
   useEffect(() => {
+    setReceipt(null);
+    setSelectedId(null);
+    setPurchaseError(null);
+  }, [refreshTick]);
+
+  useEffect(() => {
     let active = true;
     setLoadError(false);
     Promise.all([api.getRewards(), api.getProfile(1)])

@@ -78,6 +78,20 @@ export default function App() {
     setResetting(true);
     try {
       await api.resetDemo();
+      if (route.role === "resident" && route.taskId !== null) {
+        const basePath =
+          route.view === "my_tasks" ? "/my-tasks" : route.view === "rewards" ? "/rewards" : "/tasks";
+        window.location.assign(basePath);
+        return;
+      }
+      if (route.role === "organizer" && route.taskId !== null) {
+        window.location.assign(`/organizer/${route.organizerId}/tasks`);
+        return;
+      }
+      if (route.role === "not_found") {
+        window.location.assign("/tasks");
+        return;
+      }
       triggerRefresh();
     } finally {
       setResetting(false);
