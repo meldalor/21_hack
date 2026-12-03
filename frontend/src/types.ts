@@ -1,0 +1,138 @@
+export type Role = "resident" | "organizer" | "moderator";
+
+export interface User {
+  id: number;
+  name: string;
+  role: Role;
+  department: string | null;
+  points_balance: number;
+}
+
+export interface AgentTraceStep {
+  step: number;
+  tool: string;
+  status: "ok" | "warn" | "fail";
+  detail: string;
+  duration_ms?: number;
+}
+
+export interface TaskPrecheck {
+  verdict: "approve" | "needs_fix";
+  confidence: number;
+  risk_level: "low" | "medium" | "high";
+  summary: string;
+  issues: string[];
+  suggested_comment: string;
+  source: string;
+  trace: AgentTraceStep[];
+}
+
+export interface PollQuestion {
+  id: string;
+  question: string;
+  options: string[];
+}
+
+export interface OfflineCodeItem {
+  code: string;
+  used_by: number | null;
+}
+
+export interface Task {
+  id: number;
+  organizer_id: number;
+  organizer_name: string;
+  title: string;
+  description: string;
+  category: string;
+  conditions: string;
+  points: number;
+  deadline: string;
+  is_one_time: boolean;
+  requires_photo: boolean;
+  verification_mode: "manual" | "poll" | "code" | "ai_assist";
+  poll_questions: PollQuestion[];
+  offline_codes: OfflineCodeItem[];
+  available_codes_count: number;
+  status: "pending_moderation" | "approved" | "rejected";
+  moderation_comment: string | null;
+  ai_precheck: TaskPrecheck | null;
+  auto_moderated: boolean;
+  created_at: string | null;
+}
+
+export interface Submission {
+  id: number;
+  task_id: number;
+  task_title: string;
+  task_points: number;
+  task_verification_mode: string;
+  resident_id: number;
+  resident_name: string;
+  report_text: string;
+  photo_url: string | null;
+  photo_hash: string | null;
+  poll_answers: Record<string, string> | null;
+  submitted_code: string | null;
+  status: "pending_organizer" | "needs_revision" | "escalated_moderator" | "approved" | "rejected";
+  reviewer_comment: string | null;
+  ai_verdict: string | null;
+  ai_confidence: number | null;
+  ai_summary: string | null;
+  ai_trace: AgentTraceStep[];
+  auto_processed: boolean;
+  duplicate_flag: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface Reward {
+  id: number;
+  title: string;
+  partner_name: string;
+  description: string;
+  cost_points: number;
+  stock: number;
+  category: string;
+}
+
+export interface UserReward {
+  id: number;
+  reward_id: number;
+  title: string;
+  partner_name: string;
+  cost_points: number;
+  promo_code: string;
+  qr_payload: string;
+  created_at: string | null;
+}
+
+export interface PointTransaction {
+  id: number;
+  task_id: number | null;
+  reward_id: number | null;
+  delta: number;
+  reason: string;
+  created_at: string | null;
+}
+
+export interface UserProfile {
+  user: User;
+  completed_task_ids: number[];
+  transactions: PointTransaction[];
+  submissions: Submission[];
+  rewards: UserReward[];
+}
+
+export interface ModerationStats {
+  total_tasks: number;
+  pending_tasks: number;
+  auto_moderated_tasks: number;
+  total_submissions: number;
+  auto_processed_submissions: number;
+  automation_rate_percent: number;
+  escalated_submissions: number;
+  pending_organizer_submissions: number;
+  duplicates_caught: number;
+  auto_approve_safe_tasks: boolean;
+}

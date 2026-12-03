@@ -1,0 +1,46 @@
+@import "tailwindcss";
+@import "./styles/tokens.css";
+
+body {
+  margin: 0;
+  font-family: var(--kzn-font);
+  background-color: var(--kzn-bg);
+  color: var(--kzn-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.kzn-card {
+  background: var(--kzn-surface);
+  border: 1px solid var(--kzn-border);
+  border-radius: 16px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+.kzn-btn-primary {
+  background: var(--kzn-green);
+  color: #ffffff;
+  border-radius: 10px;
+  font-weight: 600;
+  transition: background-color 0.15s ease;
+}
+
+.kzn-btn-primary:hover:not(:disabled) {
+  background: var(--kzn-green-hover);
+}
+
+.kzn-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.kzn-btn-secondary {
+  background: var(--kzn-blue-soft);
+  color: var(--kzn-blue);
+  border-radius: 10px;
+  font-weight: 600;
+  transition: background-color 0.15s ease;
+}
+
+.kzn-btn-secondary:hover:not(:disabled) {
+  background: #dbeafe;
+}
