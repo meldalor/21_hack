@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Clock,
-  MapPin,
   Timer,
   Camera,
   Users,
@@ -20,7 +18,6 @@ import { api } from "../../api/client";
 import type { ParticipationItem, Task } from "../../types";
 import {
   formatDurationHuman,
-  formatKazanDateTime,
   formatLocationSummary,
   formatPointsLabel,
   formatReportAcceptHuman,
@@ -84,6 +81,9 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
   const [feedback, setFeedback] = useState<{ type: "ok" | "warn" | "err"; text: string } | null>(null);
 
   const formSectionRef = useRef<HTMLDivElement>(null);
+  const reportInputRef = useRef<HTMLTextAreaElement>(null);
+  const revisionNoticeRef = useRef<HTMLDivElement>(null);
+  const scrollToRevisionRef = useRef(false);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -117,12 +117,20 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
     setReportError(null);
     setPhotoFile(null);
     setPhotoError(null);
+    scrollToRevisionRef.current = false;
     setPollAnswers({});
     setPollError(null);
     setOfflineCode("");
     setCodeError(null);
     loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (!loading && scrollToRevisionRef.current) {
+      scrollToRevisionRef.current = false;
+      revisionNoticeRef.current?.scrollIntoView({ block: "end" });
+    }
+  }, [loading]);
 
   const handleStartTask = async () => {
     if (!task) return;
@@ -148,12 +156,13 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
   };
 
   const handleSubmit = async () => {
-    if (!task) return;
+    if (!task || busy) return;
     setFeedback(null);
     setReportError(null);
     setPhotoError(null);
     setPollError(null);
     setCodeError(null);
+    const cleanReport = reportText.trim();
 
     if (task.verification_mode === "poll") {
       const missingCount = task.poll_questions.filter((q) => !(pollAnswers[q.id] ?? "").trim()).length;
@@ -168,9 +177,10 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
       }
     } else {
       let hasError = false;
-      const textErr = validateReportText(reportText);
+      const textErr = validateReportText(cleanReport);
       if (textErr) {
         setReportError(textErr);
+        reportInputRef.current?.focus();
         hasError = true;
       }
       if (task.requires_photo && !photoFile) {
@@ -190,7 +200,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
     try {
       const res = await api.submitTask(task.id, {
         residentId: 1,
-        reportText,
+        reportText: cleanReport,
         pollAnswers: task.verification_mode === "poll" ? pollAnswers : undefined,
         submittedCode: task.verification_mode === "code" ? offlineCode : undefined,
         photo: photoFile,
@@ -209,6 +219,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
         );
         setShowSubmitForm(false);
       } else if (sub.status === "needs_revision" || sub.status === "rejected") {
+        scrollToRevisionRef.current = sub.status === "needs_revision";
         setFeedback(null);
       } else {
         setFeedback(null);
@@ -294,16 +305,6 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-[var(--kzn-muted)] sm:text-sm">
-          <span className="inline-flex items-center gap-1.5 text-[var(--kzn-navy)]">
-            <MapPin className="h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />
-            <span>{formatLocationSummary(task)}</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 text-[var(--kzn-navy)]">
-            <Clock className="h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />
-            <span>Срок: до {formatKazanDateTime(task.report_deadline_at)} (Казань, UTC+3)</span>
-          </span>
-        </div>
       </section>
 
       {/* Feedback */}
@@ -337,13 +338,6 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
           {task.status === "completed"
             ? "Задание завершено организатором — приём отчётов закрыт."
             : "Приём отчётов завершён — срок отправки подтверждения истёк."}
-        </div>
-      )}
-
-      {participation && effStatus === "needs_revision" && latestSub?.reviewer_comment && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 space-y-1.5">
-          <div className="text-sm font-bold text-amber-950">Отчёт возвращён на доработку</div>
-          <p className="text-xs text-amber-900">{latestSub.reviewer_comment}</p>
         </div>
       )}
 
@@ -635,7 +629,7 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
             <>
               <div>
                 <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-[var(--kzn-navy)]">
+                  <label htmlFor="report-text" className="text-xs font-semibold text-[var(--kzn-navy)]">
                     Текст отчёта о выполнении
                   </label>
                   <span
@@ -649,6 +643,11 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                   </span>
                 </div>
                 <textarea
+                  id="report-text"
+                  ref={reportInputRef}
+                  aria-required="true"
+                  aria-invalid={Boolean(reportError)}
+                  aria-describedby={reportError ? "report-text-error" : undefined}
                   rows={4}
                   value={reportText}
                   onChange={(e) => {
@@ -663,7 +662,9 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
                       : "border-[var(--kzn-border)] focus:border-[var(--kzn-blue)]"
                   }`}
                 />
-                {reportError && <p className="mt-1 text-xs font-medium text-[var(--kzn-danger)]">{reportError}</p>}
+                {reportError && (
+                  <p id="report-text-error" role="alert" className="mt-1 text-xs font-medium text-[var(--kzn-danger)]">{reportError}</p>
+                )}
               </div>
 
               <div>
@@ -744,6 +745,12 @@ export function TaskDetailView({ taskId, backLabel = "Назад к задани
               </button>
             )}
           </div>
+        </div>
+      )}
+      {effStatus === "needs_revision" && (
+        <div ref={revisionNoticeRef} role="status" className="space-y-1.5 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+          <div className="text-sm font-bold text-amber-950">Отчёт возвращён на доработку</div>
+          {latestSub?.reviewer_comment && <p className="text-xs text-amber-900">{latestSub.reviewer_comment}</p>}
         </div>
       )}
     </div>

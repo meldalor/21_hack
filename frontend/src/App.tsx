@@ -5,6 +5,7 @@ import type { ModerationStats, Role, User } from "./types";
 import { ResidentPage } from "./pages/ResidentPage";
 import { OrganizerPage } from "./pages/OrganizerPage";
 import { ModeratorPage } from "./pages/ModeratorPage";
+import { readRoute } from "./navigation";
 
 const ROLE_META: { role: Role; label: string; subtitle: string; icon: typeof Smartphone }[] = [
   { role: "resident", label: "Житель", subtitle: "Мобильный кабинет", icon: Smartphone },
@@ -13,8 +14,8 @@ const ROLE_META: { role: Role; label: string; subtitle: string; icon: typeof Sma
 ];
 
 export default function App() {
-  const [role, setRole] = useState<Role>("resident");
-  const [organizerId, setOrganizerId] = useState<number | null>(null);
+  const [route] = useState(() => readRoute(window.location));
+  const { role } = route;
   const [organizersOpen, setOrganizersOpen] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
   const [stats, setStats] = useState<ModerationStats | null>(null);
@@ -62,6 +63,17 @@ export default function App() {
     setRefreshTick((t) => t + 1);
   }, []);
 
+  useEffect(() => {
+    const refreshRestoredPage = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setOrganizersOpen(false);
+        triggerRefresh();
+      }
+    };
+    window.addEventListener("pageshow", refreshRestoredPage);
+    return () => window.removeEventListener("pageshow", refreshRestoredPage);
+  }, [triggerRefresh]);
+
   const handleReset = async () => {
     setResetting(true);
     try {
@@ -73,35 +85,17 @@ export default function App() {
   };
 
   const organizers = users.filter((user) => user.role === "organizer");
-  const organizer = organizers.find((user) => user.id === organizerId) ?? organizers[0];
+  const organizer = route.role === "organizer" ? organizers.find((user) => user.id === route.organizerId) : undefined;
   const currentUser = role === "organizer" ? organizer : users.find((user) => user.role === role);
-  const headerCaption = role === "organizer"
-    ? currentUser?.department
-    : [currentUser?.name, currentUser?.department].filter(Boolean).join(" · ");
+  const accountName = role === "moderator" ? "Модератор" : currentUser?.name;
 
   return (
     <div className="min-h-screen bg-[var(--kzn-bg)] text-[var(--kzn-text)]">
-      {/* Top Bar in my.kzn.ru identity */}
       <header className="sticky top-0 z-30 border-b border-slate-800/40 bg-[var(--kzn-navy)] text-white shadow-sm">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[var(--kzn-green)] to-[var(--kzn-teal)] text-sm font-bold text-white shadow-sm">
-              МК
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-base font-bold tracking-tight">Город говорит спасибо</span>
-                <span className="hidden rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-teal-200 sm:inline">
-                  Моя Казань
-                </span>
-              </div>
-              <div className="text-xs text-slate-300">
-                {headerCaption || "Демо-прототип"}
-              </div>
-            </div>
-          </div>
+        <div className="mx-auto grid max-w-[90rem] grid-cols-2 items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-8 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:px-12">
+          <div className="text-lg leading-tight font-bold tracking-tight sm:text-xl xl:text-2xl">Город говорит спасибо</div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="col-span-2 flex min-w-0 justify-center lg:col-span-1">
             <nav aria-label="Роли" className="relative flex max-w-full rounded-xl bg-white/10 p-1">
               {ROLE_META.map((item) => {
                 const Icon = item.icon;
@@ -125,7 +119,7 @@ export default function App() {
                         setOrganizersOpen((open) => !open);
                       } else {
                         setOrganizersOpen(false);
-                        setRole(item.role);
+                        window.location.assign(item.role === "resident" ? "/tasks" : "/moderator");
                       }
                     }}
                     className={`flex items-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-semibold transition sm:gap-1.5 sm:px-3 sm:text-sm ${
@@ -134,12 +128,12 @@ export default function App() {
                         : "text-slate-200 hover:bg-white/10"
                     }`}
                   >
-                    <Icon className="h-4 w-4" />
+                    <Icon aria-hidden="true" className="hidden h-4 w-4 sm:block" />
                     <span>{item.label}</span>
                     {isOrganizer && <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 opacity-80" />}
                     {badgeCount > 0 && (
                       <span
-                        className={`rounded-full px-1.5 py-0.2 text-[11px] font-bold ${
+                        className={`rounded-full px-1.5 py-0.2 text-[11px] font-bold max-[359px]:sr-only ${
                           active ? "bg-white/25 text-white" : "bg-amber-400 text-slate-950"
                         }`}
                       >
@@ -162,16 +156,10 @@ export default function App() {
                         {organizers.map((organization) => {
                           const selected = active && organizer?.id === organization.id;
                           return (
-                            <button
+                            <a
                               key={organization.id}
-                              type="button"
+                              href={`/organizer/${organization.id}/tasks`}
                               aria-current={selected ? "true" : undefined}
-                              onClick={() => {
-                                setOrganizerId(organization.id);
-                                setRole("organizer");
-                                setOrganizersOpen(false);
-                                organizerButtonRef.current?.focus();
-                              }}
                               className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left hover:bg-[var(--kzn-bg)] ${
                                 selected ? "bg-[var(--kzn-secondary-bg)]" : ""
                               }`}
@@ -183,7 +171,7 @@ export default function App() {
                                 )}
                               </span>
                               {selected && <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />}
-                            </button>
+                            </a>
                           );
                         })}
                       </div>
@@ -192,27 +180,43 @@ export default function App() {
                 );
               })}
             </nav>
+          </div>
 
+          <div className="col-start-2 row-start-1 flex min-w-0 items-center justify-end gap-2 lg:col-start-3 lg:gap-3">
             <button
               type="button"
               onClick={handleReset}
               disabled={resetting}
               title="Сбросить демо-данные к исходному состоянию"
-              className="flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/15 disabled:opacity-50"
+              aria-label="Сбросить демо-данные"
+              className="shrink-0 rounded-lg border border-white/20 bg-white/5 p-2 text-slate-200 transition hover:bg-white/15 disabled:opacity-50"
             >
-              <RotateCcw className={`h-3.5 w-3.5 ${resetting ? "animate-spin" : ""}`} />
-              <span className="hidden sm:inline">Сброс демо</span>
+              <RotateCcw aria-hidden="true" className={`h-3.5 w-3.5 ${resetting ? "animate-spin" : ""}`} />
             </button>
+            <div className="min-w-0 text-right">
+              <div className="text-xs font-semibold sm:text-sm">{accountName || "Демо-прототип"}</div>
+              {currentUser?.department && (
+                <div className="hidden truncate text-xs text-slate-300 lg:block" title={currentUser.department}>
+                  {currentUser.department}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6">
-        {role === "resident" && <ResidentPage refreshTick={refreshTick} onDataChange={triggerRefresh} />}
-        {role === "organizer" && organizer && (
-          <OrganizerPage key={organizer.id} organizer={organizer} refreshTick={refreshTick} onDataChange={triggerRefresh} />
+      <main className={role === "resident" ? "mx-auto max-w-[90rem] px-4 py-4 sm:px-8 lg:px-12" : "mx-auto max-w-6xl px-4 py-6"}>
+        {route.role === "resident" && <ResidentPage route={route} refreshTick={refreshTick} onDataChange={triggerRefresh} />}
+        {route.role === "organizer" && organizer && (
+          <OrganizerPage route={route} organizer={organizer} refreshTick={refreshTick} onDataChange={triggerRefresh} />
         )}
-        {role === "moderator" && <ModeratorPage refreshTick={refreshTick} onDataChange={triggerRefresh} />}
+        {route.role === "moderator" && <ModeratorPage refreshTick={refreshTick} onDataChange={triggerRefresh} />}
+        {(route.role === "not_found" || (route.role === "organizer" && users.length > 0 && !organizer)) && (
+          <section className="kzn-card space-y-3 p-6">
+            <h1 className="text-xl font-semibold">Страница не найдена</h1>
+            <a href="/tasks" className="font-semibold text-[var(--kzn-blue)] hover:underline">Открыть задания</a>
+          </section>
+        )}
       </main>
     </div>
   );

@@ -1,12 +1,12 @@
-import { Clock, ArrowRight, Compass, AlertCircle, CheckCircle2, ShieldAlert } from "lucide-react";
+import { AlertCircle, ChevronRight, Compass, Globe, MapPin } from "lucide-react";
 import type { ParticipationBucket, ParticipationItem, ParticipationsResponse } from "../../types";
-import { formatKazanDateTime, formatPointsLabel } from "../../utils/taskFormat";
+import { myTasksPath } from "../../navigation";
+import { formatPointsLabel, formatShortLocation } from "../../utils/taskFormat";
 
 interface Props {
   data: ParticipationsResponse | null;
   activeTab: ParticipationBucket;
   onTabChange: (tab: ParticipationBucket) => void;
-  onOpenTask: (taskId: number, fromBucket: ParticipationBucket) => void;
   onGoToCatalog: () => void;
 }
 
@@ -27,22 +27,6 @@ const STATUS_DISPLAY: Record<string, { label: string; cls: string }> = {
   cancelled: { label: "Отменено", cls: "bg-slate-200 text-slate-700" },
 };
 
-function getDateLabel(item: ParticipationItem): string {
-  if (item.bucket === "in_progress") {
-    return `Срок выполнения: до ${formatKazanDateTime(item.relevant_date)} (Казань, UTC+3)`;
-  }
-  if (item.bucket === "in_review") {
-    return `Отчёт отправлен: ${formatKazanDateTime(item.relevant_date)} (Казань, UTC+3)`;
-  }
-  if (item.effective_status === "expired") {
-    if (item.task.status === "completed") {
-      return "Задание завершено организатором";
-    }
-    return `Срок истёк: ${formatKazanDateTime(item.relevant_date)} (Казань, UTC+3)`;
-  }
-  return `Завершено: ${formatKazanDateTime(item.relevant_date)} (Казань, UTC+3)`;
-}
-
 function getActionLabel(item: ParticipationItem): string {
   if (item.bucket === "in_progress") {
     return item.effective_status === "needs_revision" ? "Исправить отчёт" : "Продолжить";
@@ -53,7 +37,7 @@ function getActionLabel(item: ParticipationItem): string {
   return "Посмотреть итог";
 }
 
-export function MyTasksView({ data, activeTab, onTabChange, onOpenTask, onGoToCatalog }: Props) {
+export function MyTasksView({ data, activeTab, onTabChange, onGoToCatalog }: Props) {
   const items: ParticipationItem[] = data ? data[activeTab] : [];
 
   return (
@@ -117,74 +101,48 @@ export function MyTasksView({ data, activeTab, onTabChange, onOpenTask, onGoToCa
               label: item.effective_status,
               cls: "bg-slate-100 text-slate-700",
             };
-            const comment = item.latest_submission?.reviewer_comment;
+            const rejectionReason = item.effective_status === "rejected" ? item.latest_submission?.reviewer_comment : null;
+            const points = item.bucket === "archive" ? item.points_awarded : item.task.points;
+            const LocationIcon = item.task.location_type === "online" ? Globe : MapPin;
+            const titleId = `my-task-title-${item.id}`;
+            const actionId = `my-task-action-${item.id}`;
 
             return (
-              <article key={item.id} className="kzn-card p-4 sm:p-5 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold ${st.cls}`}>
-                        {item.effective_status === "escalated_moderator" && <ShieldAlert className="h-3.5 w-3.5" />}
-                        {item.effective_status === "approved" && <CheckCircle2 className="h-3.5 w-3.5" />}
-                        {st.label}
-                      </span>
-                      {item.bucket === "archive" && item.points_awarded > 0 && (
-                        <span className="rounded bg-[var(--kzn-green-soft)] px-2 py-0.5 text-xs font-bold text-[var(--kzn-green)]">
-                          +{formatPointsLabel(item.points_awarded)}
-                        </span>
-                      )}
-                    </div>
-                    <h2 className="mt-2 break-words text-base font-semibold text-[var(--kzn-navy)]">
-                      {item.task.title}
-                    </h2>
+              <article key={item.id}>
+                <a
+                  href={myTasksPath(activeTab, item.task_id)}
+                  aria-labelledby={`${titleId} ${actionId}`}
+                  className="kzn-card group block min-w-0 space-y-2.5 p-4 transition hover:bg-[var(--kzn-cell-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--kzn-blue)] sm:p-5"
+                >
+                  <h2 id={titleId} className="break-words text-lg leading-tight font-semibold text-[var(--kzn-navy)] group-hover:text-[var(--kzn-blue)] sm:text-xl">
+                    {item.task.title}
+                  </h2>
+
+                  <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 text-sm">
+                    <p className="flex min-w-0 flex-1 basis-36 items-start gap-1.5 text-slate-600">
+                      <LocationIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />
+                      <span className="min-w-0 break-words">{formatShortLocation(item.task)}</span>
+                    </p>
+                    {(item.bucket !== "archive" || points > 0) && (
+                      <p className="shrink-0 font-semibold text-emerald-800">+{formatPointsLabel(points)}</p>
+                    )}
                   </div>
 
-                  {item.bucket !== "archive" && (
-                    <div className="shrink-0 rounded-lg bg-[var(--kzn-green-soft)] px-2.5 py-1 text-xs font-bold text-[var(--kzn-green)]">
-                      +{formatPointsLabel(item.task.points)}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className={`rounded px-2 py-0.5 text-xs font-semibold ${st.cls}`}>{st.label}</span>
+                    <span id={actionId} className="inline-flex items-center gap-1 px-2 py-2 text-sm font-semibold text-[var(--kzn-blue)]">
+                      {getActionLabel(item)}
+                      <ChevronRight aria-hidden="true" className="h-4 w-4" />
+                    </span>
+                  </div>
+
+                  {rejectionReason && (
+                    <div className="flex items-start gap-2 border-l-2 border-orange-300 py-1 pl-2.5 text-xs text-[#9A3412]">
+                      <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+                      <p className="min-w-0 break-words">{rejectionReason}</p>
                     </div>
                   )}
-                </div>
-
-                <div className="flex items-center gap-1.5 text-xs text-[var(--kzn-muted)]">
-                  <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--kzn-blue)]" />
-                  <span>{getDateLabel(item)}</span>
-                </div>
-
-                {/* Revision remark or rejection reason */}
-                {comment && (item.effective_status === "needs_revision" || item.effective_status === "rejected") && (
-                  <div
-                    className={`flex items-start gap-2 rounded-lg p-3 text-xs ${
-                      item.effective_status === "needs_revision"
-                        ? "bg-amber-50 text-amber-950 border border-amber-200"
-                        : "bg-[#FFF4EF] text-[#9A3412] border border-orange-200"
-                    }`}
-                  >
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                    <div>
-                      <span className="font-semibold">
-                        {item.effective_status === "needs_revision" ? "Замечание: " : "Причина отклонения: "}
-                      </span>
-                      {comment}
-                    </div>
-                  </div>
-                )}
-
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => onOpenTask(item.task_id, activeTab)}
-                    className={
-                      item.bucket === "in_progress"
-                        ? "kzn-btn-primary inline-flex w-full items-center justify-center gap-1.5 py-2.5 text-sm sm:w-auto sm:px-5"
-                        : "kzn-btn-secondary inline-flex w-full items-center justify-center gap-1.5 py-2.5 text-sm sm:w-auto sm:px-5"
-                    }
-                  >
-                    <span>{getActionLabel(item)}</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                </div>
+                </a>
               </article>
             );
           })}
