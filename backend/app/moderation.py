@@ -4,11 +4,9 @@ import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
 import httpx
-from dotenv import load_dotenv
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
@@ -21,8 +19,6 @@ from app.validation import (
 
 # Used ONLY in offline local_fallback when GigaChat API is unavailable (narrow unambiguous phrases)
 OFFLINE_SPAM_PHRASES = ("онлайн казино", "ставки на спорт", "букмекер", "криптобирж", "кредит без проверки")
-
-load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
 KAZAN_TZ = timezone(timedelta(hours=3))
 

@@ -255,5 +255,6 @@ export interface ModerationStats {
   automation_rate_percent: number;
   escalated_submissions: number;
   pending_organizer_submissions: number;
+  pending_organizer_submissions_by_organizer: Record<string, number>;
   duplicates_caught: number;
 }

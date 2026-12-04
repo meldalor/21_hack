@@ -6,9 +6,12 @@ import {
   formatDuration,
   formatKazanDateTime,
   formatLocationSummary,
+  formatPointsLabel,
   formatScheduleSummary,
+  formatVerificationMode,
 } from "../utils/taskFormat";
 import { AgentTraceBox } from "../components/AgentTraceBox";
+import { QueueFolder } from "../components/QueueFolder";
 
 interface Props {
   refreshTick: number;
@@ -98,6 +101,18 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
   };
 
   const pendingTasks = tasks.filter((t) => t.status === "pending_moderation");
+  const tasksByOrganizer = new Map<number, { name: string; tasks: Task[] }>();
+  for (const task of pendingTasks) {
+    const group = tasksByOrganizer.get(task.organizer_id);
+    if (group) {
+      group.tasks.push(task);
+    } else {
+      tasksByOrganizer.set(task.organizer_id, {
+        name: task.organizer_name || "Организация не указана",
+        tasks: [task],
+      });
+    }
+  }
   const escalatedSubs = submissions.filter((s) => s.status === "escalated_moderator");
 
   return (
@@ -129,111 +144,118 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
             Очередь заявок пуста — все задания обработаны.
           </div>
         ) : (
-          <div className="mt-4 space-y-4">
-            {pendingTasks.map((task) => (
-              <div key={task.id} className="rounded-xl border border-slate-200 p-4 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-                        Новая заявка
+          <div className="mt-4 space-y-2">
+            {Array.from(tasksByOrganizer, ([organizerId, group]) => (
+              <QueueFolder key={organizerId} title={group.name}>
+                {group.tasks.map((task) => (
+                  <article key={task.id} className="space-y-4 rounded-lg border border-[var(--kzn-border)] bg-white p-4 sm:p-5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+                      <h3 className="min-w-0 flex-1 text-xl leading-snug font-bold wrap-break-word text-[var(--kzn-navy)] sm:text-2xl">
+                        {task.title}
+                      </h3>
+                      <span className="shrink-0 rounded-lg bg-[var(--kzn-green-soft)] px-2.5 py-1 text-sm font-semibold text-[var(--kzn-green)]">
+                        +{formatPointsLabel(task.points)}
                       </span>
-                      <span className="text-xs text-slate-500">{task.organizer_name}</span>
                     </div>
-                    <h3 className="mt-1.5 text-base font-bold text-slate-900">{task.title}</h3>
-                  </div>
-                  <div className="rounded-xl bg-[var(--kzn-green-soft)] px-3 py-1 text-sm font-bold text-[var(--kzn-green)]">
-                    +{task.points} б.
-                  </div>
-                </div>
 
-                {task.description && <p className="text-sm text-slate-600">{task.description}</p>}
+                    {task.description && <p className="text-sm text-slate-600">{task.description}</p>}
 
-                <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">
-                  <span className="inline-flex items-center gap-1">
-                    <MapPin className="h-3.5 w-3.5 text-[var(--kzn-blue)]" />
-                    {formatLocationSummary(task)}
-                    {task.address_verified_source === "demo_directory" && (
-                      <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                        демосправочник
-                      </span>
+                    <dl className="grid gap-3 rounded-lg bg-[var(--kzn-bg)] p-3 text-sm text-slate-700 sm:grid-cols-2 sm:gap-x-5">
+                      <div className="min-w-0 pl-6">
+                        <dt className="relative font-semibold text-[var(--kzn-navy)]">
+                          <MapPin aria-hidden="true" className="absolute top-0.5 -left-6 h-4 w-4 text-[var(--kzn-blue)]" />
+                          Место
+                        </dt>
+                        <dd className="wrap-break-word">{formatLocationSummary(task)}</dd>
+                        {task.address_verified_source === "demo_directory" && (
+                          <dd className="text-xs text-slate-600">Адрес из демосправочника</dd>
+                        )}
+                      </div>
+                      <div className="min-w-0 pl-6">
+                        <dt className="relative font-semibold text-[var(--kzn-navy)]">
+                          <Clock aria-hidden="true" className="absolute top-0.5 -left-6 h-4 w-4 text-[var(--kzn-teal-dark)]" />
+                          Сроки
+                        </dt>
+                        <dd>{formatScheduleSummary(task)}</dd>
+                        <dd>Отчёт до {formatKazanDateTime(task.report_deadline_at)}</dd>
+                        {task.duration_minutes ? <dd>Длительность {formatDuration(task.duration_minutes)}</dd> : null}
+                      </div>
+                    </dl>
+
+                    {task.steps_instructions && (
+                      <div className="space-y-1 text-sm text-slate-700">
+                        <h4 className="font-semibold text-[var(--kzn-navy)]">Инструкция</h4>
+                        <p className="whitespace-pre-line">{task.steps_instructions}</p>
+                      </div>
                     )}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="h-3.5 w-3.5 text-[var(--kzn-teal-dark)]" />
-                    {formatScheduleSummary(task)} · отчёт до {formatKazanDateTime(task.report_deadline_at)}
-                    {formatDuration(task.duration_minutes) ? ` (${formatDuration(task.duration_minutes)})` : ""}
-                  </span>
-                </div>
 
-                <div className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700 space-y-1">
-                  <div className="font-semibold">
-                    Условия и критерии проверки ({task.verification_mode}
-                    {task.requires_photo ? ", фото обязательно" : ""}):
-                  </div>
-                  {task.criteria.length > 0 ? (
-                    <ul className="list-disc pl-4 space-y-0.5">
-                      {task.criteria.map((c, idx) => (
-                        <li key={idx}>{c}</li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <div>{task.conditions}</div>
-                  )}
-                </div>
+                    <div className="space-y-1 text-sm text-slate-700">
+                      <h4 className="font-semibold text-[var(--kzn-navy)]">Условия и критерии проверки</h4>
+                      <p>{formatVerificationMode(task.verification_mode)}{task.requires_photo ? ". Фото обязательно." : ""}</p>
+                      {task.criteria.length > 0 ? (
+                        <ul className="list-disc pl-4 space-y-0.5">
+                          {task.criteria.map((c, idx) => (
+                            <li key={idx}>{c}</li>
+                          ))}
+                        </ul>
+                      ) : task.conditions && (
+                        <p className="whitespace-pre-line">{task.conditions}</p>
+                      )}
+                    </div>
 
-                {task.ai_precheck && (
-                  <AgentTraceBox
-                    title="ИИ-премодерация заявки"
-                    summary={task.ai_precheck.summary}
-                    verdict={`${task.ai_precheck.verdict} · риск ${task.ai_precheck.risk_level}`}
-                    confidence={task.ai_precheck.confidence}
-                    trace={task.ai_precheck.trace}
-                    defaultOpen
-                  />
-                )}
+                    {task.ai_precheck && (
+                      <AgentTraceBox
+                        title="ИИ-премодерация заявки"
+                        summary={task.ai_precheck.summary}
+                        verdict={`${task.ai_precheck.verdict} · риск ${task.ai_precheck.risk_level}`}
+                        confidence={task.ai_precheck.confidence}
+                        trace={task.ai_precheck.trace}
+                      />
+                    )}
 
-                <div className="space-y-1">
-                  <input
-                    type="text"
-                    value={taskComments[task.id] ?? ""}
-                    onChange={(e) => {
-                      setTaskComments((prev) => ({ ...prev, [task.id]: e.target.value }));
-                      setTaskErrors((prev) => {
-                        const copy = { ...prev };
-                        delete copy[task.id];
-                        return copy;
-                      });
-                    }}
-                    placeholder="Комментарий организатору (обязателен при возврате)"
-                    className={`w-full rounded-xl border px-3 py-2 text-xs focus:outline-none ${
-                      taskErrors[task.id] ? "border-red-400" : "border-slate-300 focus:border-[var(--kzn-blue)]"
-                    }`}
-                  />
-                  {taskErrors[task.id] && (
-                    <p className="text-xs font-medium text-red-600">{taskErrors[task.id]}</p>
-                  )}
-                </div>
+                    <div className="space-y-1">
+                      <input
+                        type="text"
+                        value={taskComments[task.id] ?? ""}
+                        onChange={(e) => {
+                          setTaskComments((prev) => ({ ...prev, [task.id]: e.target.value }));
+                          setTaskErrors((prev) => {
+                            const copy = { ...prev };
+                            delete copy[task.id];
+                            return copy;
+                          });
+                        }}
+                        placeholder="Комментарий организатору (обязателен при возврате)"
+                        className={`w-full rounded-xl border px-3 py-2 text-xs focus:outline-none ${
+                          taskErrors[task.id] ? "border-red-400" : "border-slate-300 focus:border-[var(--kzn-blue)]"
+                        }`}
+                      />
+                      {taskErrors[task.id] && (
+                        <p className="text-xs font-medium text-red-600">{taskErrors[task.id]}</p>
+                      )}
+                    </div>
 
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleModerateTask(task, "approved")}
-                    className="kzn-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs"
-                  >
-                    <Check className="h-4 w-4" />
-                    Согласовать и опубликовать
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleModerateTask(task, "rejected")}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-red-100 px-4 py-2 text-xs font-semibold text-red-800 hover:bg-red-200"
-                  >
-                    <X className="h-4 w-4" />
-                    Вернуть с причиной
-                  </button>
-                </div>
-              </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleModerateTask(task, "approved")}
+                        className="kzn-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs"
+                      >
+                        <Check className="h-4 w-4" />
+                        Согласовать и опубликовать
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleModerateTask(task, "rejected")}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-red-100 px-4 py-2 text-xs font-semibold text-red-800 hover:bg-red-200"
+                      >
+                        <X className="h-4 w-4" />
+                        Вернуть с причиной
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </QueueFolder>
             ))}
           </div>
         )}

@@ -59,7 +59,7 @@ def _norm(value: str) -> str:
 
 
 def _geocoder_key() -> str | None:
-    key = os.getenv("DGIS_GEOCODER_API_KEY", "").strip()
+    key = os.getenv("DGIS_GEOCODER_API_KEY", "").strip() or os.getenv("VITE_DGIS_API_KEY", "").strip()
     mode = os.getenv("ADDRESS_DIRECTORY_MODE", "").strip().lower()
     if mode == "unavailable" or (mode == "2gis" and not key):
         raise AddressDirectoryUnavailableError("Справочник временно недоступен")
