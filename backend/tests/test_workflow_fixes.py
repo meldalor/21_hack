@@ -1,8 +1,10 @@
 import os
 import tempfile
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import httpx
 
 _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _tmp_db.close()
@@ -104,8 +106,8 @@ def test_text_report_auto_approval(monkeypatch, recommendation, confidence, chec
         assert client.get(f"/api/organizers/{other_id}/settings/auto-approval/reports").json()["enabled"] is True
         assert client.get("/api/settings/auto-approval/tasks").json()["enabled"] is True
         checks = [
-            {"criterion": criterion, "status": "pass", "reason": "Тестовая оценка."}
-            for criterion in task["criteria"][:2]
+            {"id": index, "status": "pass", "reason": "Тестовая оценка."}
+            for index in range(1, len(task["criteria"][:2]) + 1)
         ]
         if checks_case == "partial":
             checks.pop()
@@ -136,6 +138,47 @@ def test_text_report_auto_approval(monkeypatch, recommendation, confidence, chec
         if approved:
             assert client.post("/api/tasks/4/submit", data=data).status_code == 400
             assert client.get("/api/users/1/profile").json()["user"]["points_balance"] == resp.json()["new_balance"]
+
+
+@pytest.mark.parametrize("first_response", [
+    '{"criteria_checks": [{"id": 1, "status": "pass"',
+    '{"criteria_checks": [{"id": 1, "status": "pass"}], "verdict": "approve", "confidence": 0.99}',
+])
+def test_report_retries_invalid_gigachat_response(monkeypatch, first_response):
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+        requests = []
+        valid = json.dumps({
+            "criteria_checks": [
+                {"id": 2, "status": "fail", "reason": "Нет описания состояния дорожек."},
+                {"id": 1, "status": "pass", "reason": "Назван сквер."},
+            ],
+            "verdict": "needs_revision",
+            "confidence": 0.9,
+        }, ensure_ascii=False)
+        responses = iter((first_response, valid))
+
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(200, json={"choices": [{"message": {"content": next(responses)}}]})
+
+        real_client = httpx.Client
+        monkeypatch.setattr("app.moderation._get_gigachat_token", lambda: "test-token")
+        monkeypatch.setattr("app.moderation.httpx.Client",
+                            lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs))
+
+        response = client.post("/api/tasks/4/submit", data={
+            "resident_id": "1",
+            "report_text": "Я был сегодня в маленьком сквере на улице Пушкина.",
+        })
+        assert response.status_code == 201
+        submission = response.json()["submission"]
+        assert submission["status"] == "pending_organizer"
+        assert submission["ai_verdict"] == "needs_revision"
+        checks = next(step for step in submission["ai_trace"] if step["tool"] == "verify_criteria_eval")
+        assert checks["detail"].startswith("[gigachat]")
+        assert [check["status"] for check in checks["checks"][:2]] == ["pass", "fail"]
+        assert len(requests) == 2
 
 
 def test_task_auto_approval_create_and_resubmit(monkeypatch):

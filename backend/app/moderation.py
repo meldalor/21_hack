@@ -1,9 +1,11 @@
 import json
+import logging
 import math
 import os
 import re
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -24,6 +26,7 @@ OFFLINE_SPAM_PHRASES = ("онлайн казино", "ставки на спор
 
 KAZAN_TZ = timezone(timedelta(hours=3))
 TASK_REVIEW_ASPECTS = ("Критерии проверки", "Соразмерность баллов", "Согласованность и регламент")
+logger = logging.getLogger(__name__)
 
 _token_cache: dict[str, Any] = {"token": None, "expires_at": 0.0}
 
@@ -69,42 +72,65 @@ def _get_gigachat_token() -> str | None:
                 _token_cache["token"] = token
                 _token_cache["expires_at"] = float(expires_ms) / 1000.0
                 return token
-    except Exception:
+    except httpx.HTTPStatusError as error:
+        logger.warning("GigaChat OAuth returned HTTP %s", error.response.status_code)
+    except (httpx.RequestError, ValueError, TypeError, AttributeError) as error:
+        logger.warning("GigaChat OAuth failed (%s)", type(error).__name__)
         return None
     return None
 
 
-def _call_gigachat_json(system_prompt: str, user_prompt: str, max_tokens: int = 650) -> dict[str, Any] | None:
+def _call_gigachat_json(
+    system_prompt: str,
+    user_prompt: str,
+    max_tokens: int = 650,
+    *,
+    accept: Callable[[dict[str, Any]], bool] | None = None,
+) -> dict[str, Any] | None:
     token = _get_gigachat_token()
     if not token:
         return None
     model = os.getenv("GIGACHAT_MODEL", "GigaChat-2").strip()
-    try:
-        with httpx.Client(verify=False, timeout=14.0) as client:
-            resp = client.post(
-                "https://gigachat.devices.sberbank.ru/api/v1/chat/completions",
-                headers={
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "Authorization": f"Bearer {token}",
-                },
-                json={
-                    "model": model,
-                    "temperature": 0.1,
-                    "max_tokens": max_tokens,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                },
-            )
-            resp.raise_for_status()
-            content = resp.json()["choices"][0]["message"]["content"]
-            if isinstance(content, str) and (start := content.find("{")) >= 0:
-                data, _ = json.JSONDecoder().raw_decode(content, start)
-                return data if isinstance(data, dict) else None
-    except Exception:
-        return None
+    with httpx.Client(verify=False, timeout=14.0) as client:
+        for attempt in range(2 if accept is not None else 1):
+            instruction = system_prompt
+            if attempt:
+                instruction += " Предыдущий ответ не удалось прочитать. Верни только корректный JSON со всеми критериями."
+            try:
+                resp = client.post(
+                    "https://gigachat.devices.sberbank.ru/api/v1/chat/completions",
+                    headers={
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                        "Authorization": f"Bearer {token}",
+                    },
+                    json={
+                        "model": model,
+                        "temperature": 0.1,
+                        "max_tokens": max_tokens,
+                        "messages": [
+                            {"role": "system", "content": instruction},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                    },
+                )
+                resp.raise_for_status()
+            except httpx.HTTPStatusError as error:
+                logger.warning("GigaChat completion returned HTTP %s", error.response.status_code)
+                return None
+            except httpx.RequestError as error:
+                logger.warning("GigaChat completion failed (%s)", type(error).__name__)
+                return None
+
+            try:
+                content = resp.json()["choices"][0]["message"]["content"]
+                data, _ = json.JSONDecoder().raw_decode(content, content.index("{"))
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                logger.warning("GigaChat completion contained invalid JSON")
+                continue
+            if isinstance(data, dict) and (accept is None or accept(data)):
+                return data
+            logger.warning("GigaChat completion did not match the expected format")
     return None
 
 
@@ -180,6 +206,27 @@ def _all_checks_pass(checks: list[dict[str, str]], expected_labels: tuple[str, .
     normalized_expected = sorted(" ".join(label[:120].casefold().split()) for label in expected_labels)
     normalized_passed = sorted(" ".join(check["label"].casefold().split()) for check in checks if check["status"] == "pass")
     return normalized_passed == normalized_expected
+
+
+def _report_checks(result: dict[str, Any], criteria: list[str]) -> list[dict[str, str]]:
+    raw_checks = result.get("criteria_checks")
+    if not isinstance(raw_checks, list) or len(raw_checks) != len(criteria):
+        return []
+    by_id = {}
+    for check in raw_checks:
+        if not isinstance(check, dict):
+            return []
+        criterion_id = check.get("id")
+        status = check.get("status")
+        if (type(criterion_id) is not int or not 1 <= criterion_id <= len(criteria)
+                or criterion_id in by_id or status not in ("pass", "fail", "uncertain")):
+            return []
+        by_id[criterion_id] = {
+            "label": criteria[criterion_id - 1],
+            "status": status,
+            "detail": str(check.get("reason") or "Проверено агентом.").strip()[:160],
+        }
+    return [by_id[criterion_id] for criterion_id in range(1, len(criteria) + 1)]
 
 
 def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
@@ -701,6 +748,7 @@ def run_submission_verification(
     # Step 5: criterion-by-criterion semantic verification via GigaChat or deterministic fallback
     t3 = time.perf_counter()
     criteria_numbered = "\n".join(f"{idx}. {c}" for idx, c in enumerate(content_criteria, start=1))
+    allowed_verdicts = ("approve", "needs_human", "needs_revision")
     llm_data = _call_gigachat_json(
         system_prompt=(
             "Ты ИИ-агент верификации отчётов жителей на городском портале «Моя Казань». "
@@ -711,9 +759,10 @@ def run_submission_verification(
             "Правила итога: если все критерии pass — ставь verdict=\"approve\"; "
             "если хотя бы один критерий явно fail — ставь verdict=\"needs_revision\"; "
             "иначе — verdict=\"needs_human\". "
-            "Скопируй каждый критерий дословно. confidence — число от 0 до 1, отражающее твою уверенность. "
+            "Для каждого пункта укажи его номер в поле id, не повторяй текст критериев. "
+            "Дай короткое обоснование до 80 символов. confidence — число от 0 до 1. "
             "Верни один JSON-объект по примеру: "
-            '{"criteria_checks":[{"criterion":"Дословный текст критерия","status":"pass","reason":"Краткое обоснование"}],'
+            '{"criteria_checks":[{"id":1,"status":"pass","reason":"Краткое обоснование"}],'
             '"verdict":"approve","confidence":0.9,"reasoning":"Краткий итог"}.'
         ),
         user_prompt=(
@@ -724,6 +773,8 @@ def run_submission_verification(
             f"Отчёт жителя: {cleaned_text}\n"
             f"Фото прикреплено: {'да' if photo_path else 'нет'} (обязательно: {'да' if task.requires_photo else 'нет'})"
         ),
+        max_tokens=min(2000, max(650, len(content_criteria) * 90 + 150)),
+        accept=lambda result: result.get("verdict") in allowed_verdicts and bool(_report_checks(result, content_criteria)),
     )
 
     system_checks = [
@@ -755,17 +806,16 @@ def run_submission_verification(
         return items
 
     auto_approve = False
-    if llm_data and llm_data.get("verdict") in ("approve", "needs_human", "needs_revision"):
+    parsed_checks = _report_checks(llm_data, content_criteria) if llm_data else []
+    if llm_data and llm_data.get("verdict") in allowed_verdicts and parsed_checks:
         source = "gigachat"
-        parsed_checks = _normalize_checks(llm_data.get("criteria_checks"), {"pass", "fail", "uncertain"})
-        content_checks = parsed_checks if parsed_checks else _build_fallback_criteria_checks()
-        criteria_checks = content_checks + system_checks
+        criteria_checks = parsed_checks + system_checks
         verdict = llm_data["verdict"]
         confidence = _read_confidence(llm_data.get("confidence"))
         reasoning = str(llm_data.get("reasoning", "Оценено GigaChat."))
 
-        failed_items = [c for c in content_checks if c["status"] == "fail"]
-        all_criteria_pass = _all_checks_pass(parsed_checks, content_criteria)
+        failed_items = [c for c in parsed_checks if c["status"] == "fail"]
+        all_criteria_pass = all(c["status"] == "pass" for c in parsed_checks)
         if failed_items and verdict != "needs_revision":
             verdict = "needs_revision"
             reasoning = f"Не выполнен критерий «{failed_items[0]['label']}»: {failed_items[0]['detail']}"
