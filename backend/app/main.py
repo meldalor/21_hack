@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictInt, field_validator
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1433,7 +1434,13 @@ def get_moderation_stats(db: Session = Depends(get_db)):
     total_subs = db.query(Submission).count()
     auto_subs = db.query(Submission).filter(Submission.auto_processed.is_(True)).count()
     escalated_subs = db.query(Submission).filter(Submission.status == "escalated_moderator").count()
-    pending_org_subs = db.query(Submission).filter(Submission.status == "pending_organizer").count()
+    pending_by_organizer = dict(
+        db.query(Task.organizer_id, func.count(Submission.id))
+        .join(Submission, Submission.task_id == Task.id)
+        .filter(Submission.status == "pending_organizer")
+        .group_by(Task.organizer_id)
+        .all()
+    )
     duplicates_caught = db.query(Submission).filter(Submission.duplicate_flag.is_(True)).count()
 
     automation_rate = round((auto_subs / total_subs) * 100) if total_subs > 0 else 0
@@ -1444,7 +1451,8 @@ def get_moderation_stats(db: Session = Depends(get_db)):
         "auto_processed_submissions": auto_subs,
         "automation_rate_percent": automation_rate,
         "escalated_submissions": escalated_subs,
-        "pending_organizer_submissions": pending_org_subs,
+        "pending_organizer_submissions": sum(pending_by_organizer.values()),
+        "pending_organizer_submissions_by_organizer": pending_by_organizer,
         "duplicates_caught": duplicates_caught,
     }
 

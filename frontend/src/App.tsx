@@ -18,13 +18,13 @@ export default function App() {
   const [route] = useState(() => readRoute(window.location));
   const { role } = route;
   const [residentId, setResidentId] = useState(() => Number(sessionStorage.getItem(RESIDENT_STORAGE_KEY)));
-  const [organizersOpen, setOrganizersOpen] = useState(false);
+  const [openRole, setOpenRole] = useState<"resident" | "organizer" | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [stats, setStats] = useState<ModerationStats | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [resetting, setResetting] = useState(false);
-  const organizerMenuRef = useRef<HTMLDivElement>(null);
-  const organizerButtonRef = useRef<HTMLButtonElement>(null);
+  const openMenuRef = useRef<HTMLDivElement>(null);
+  const openMenuButtonRef = useRef<HTMLButtonElement>(null);
 
   const loadHeaderData = useCallback(async () => {
     try {
@@ -41,16 +41,16 @@ export default function App() {
   }, [loadHeaderData, refreshTick]);
 
   useEffect(() => {
-    if (!organizersOpen) return;
+    if (!openRole) return;
     const closeOnOutsideClick = (event: PointerEvent) => {
-      if (event.target instanceof Node && !organizerMenuRef.current?.contains(event.target)) {
-        setOrganizersOpen(false);
+      if (event.target instanceof Node && !openMenuRef.current?.contains(event.target)) {
+        setOpenRole(null);
       }
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setOrganizersOpen(false);
-        organizerButtonRef.current?.focus();
+        openMenuButtonRef.current?.focus();
+        setOpenRole(null);
       }
     };
     document.addEventListener("pointerdown", closeOnOutsideClick);
@@ -59,7 +59,7 @@ export default function App() {
       document.removeEventListener("pointerdown", closeOnOutsideClick);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [organizersOpen]);
+  }, [openRole]);
 
   const triggerRefresh = useCallback(() => {
     setRefreshTick((t) => t + 1);
@@ -68,7 +68,7 @@ export default function App() {
   useEffect(() => {
     const refreshRestoredPage = (event: PageTransitionEvent) => {
       if (event.persisted) {
-        setOrganizersOpen(false);
+        setOpenRole(null);
         setResidentId(Number(sessionStorage.getItem(RESIDENT_STORAGE_KEY)));
         triggerRefresh();
       }
@@ -108,6 +108,17 @@ export default function App() {
   const currentUser = role === "organizer" ? organizer : role === "resident" ? resident : users.find((user) => user.role === role);
   const accountName = role === "moderator" ? "Модератор" : currentUser?.name;
 
+  const selectResident = (id: number) => {
+    sessionStorage.setItem(RESIDENT_STORAGE_KEY, String(id));
+    if (role !== "resident") {
+      window.location.assign("/tasks");
+      return;
+    }
+    setResidentId(id);
+    openMenuButtonRef.current?.focus();
+    setOpenRole(null);
+  };
+
   return (
     <div className="min-h-screen bg-[var(--kzn-bg)] text-[var(--kzn-text)]">
       <header className="sticky top-0 z-30 border-b border-slate-800/40 bg-[var(--kzn-navy)] text-white shadow-sm">
@@ -120,6 +131,10 @@ export default function App() {
                 const Icon = item.icon;
                 const active = role === item.role;
                 const isOrganizer = item.role === "organizer";
+                const hasMenu = item.role !== "moderator";
+                const isOpen = openRole === item.role;
+                const accounts = isOrganizer ? organizers : residents;
+                const switcherId = `${item.role}-switcher`;
                 const badgeCount =
                   item.role === "moderator"
                     ? (stats?.pending_tasks ?? 0) + (stats?.escalated_submissions ?? 0)
@@ -129,19 +144,20 @@ export default function App() {
                 const button = (
                   <button
                     type="button"
-                    ref={isOrganizer ? organizerButtonRef : undefined}
+                    ref={isOpen ? openMenuButtonRef : undefined}
                     aria-current={active ? "true" : undefined}
-                    aria-expanded={isOrganizer ? organizersOpen : undefined}
-                    aria-controls={isOrganizer && organizersOpen ? "organizer-switcher" : undefined}
+                    aria-expanded={hasMenu ? isOpen : undefined}
+                    aria-controls={isOpen ? switcherId : undefined}
                     onClick={() => {
-                      if (isOrganizer) {
-                        setOrganizersOpen((open) => !open);
+                      const nextRole = item.role;
+                      if (nextRole !== "moderator") {
+                        setOpenRole((open) => open === nextRole ? null : nextRole);
                       } else {
-                        setOrganizersOpen(false);
-                        window.location.assign(item.role === "resident" ? "/tasks" : "/moderator");
+                        setOpenRole(null);
+                        window.location.assign("/moderator");
                       }
                     }}
-                    className={`flex items-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-semibold transition sm:gap-1.5 sm:px-3 sm:text-sm ${
+                    className={`flex cursor-pointer items-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-semibold transition sm:gap-1.5 sm:px-3 sm:text-sm ${
                       active
                         ? "bg-[var(--kzn-green)] text-white shadow-sm"
                         : "text-slate-200 hover:bg-white/10"
@@ -149,7 +165,7 @@ export default function App() {
                   >
                     <Icon aria-hidden="true" className="hidden h-4 w-4 sm:block" />
                     <span>{item.label}</span>
-                    {isOrganizer && <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 opacity-80" />}
+                    {hasMenu && <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 opacity-80" />}
                     {badgeCount > 0 && (
                       <span
                         className={`rounded-full px-1.5 py-0.2 text-[11px] font-bold max-[359px]:sr-only ${
@@ -162,35 +178,52 @@ export default function App() {
                   </button>
                 );
                 return (
-                  <div key={item.role} ref={isOrganizer ? organizerMenuRef : undefined}>
+                  <div key={item.role} ref={isOpen ? openMenuRef : undefined}>
                     {button}
-                    {isOrganizer && organizersOpen && (
+                    {isOpen && (
                       <div
-                        id="organizer-switcher"
+                        id={switcherId}
                         className="absolute left-0 top-full z-40 mt-2 w-72 max-w-full rounded-xl border border-[var(--kzn-border)] bg-white p-1.5 text-[var(--kzn-navy)] shadow-lg"
                       >
-                        {organizers.length === 0 && (
-                          <p className="px-3 py-2 text-sm text-slate-600">Организации пока недоступны</p>
+                        {accounts.length === 0 && (
+                          <p className="px-3 py-2 text-sm text-slate-600">
+                            {isOrganizer ? "Организации пока недоступны" : "Жители пока недоступны"}
+                          </p>
                         )}
-                        {organizers.map((organization) => {
-                          const selected = active && organizer?.id === organization.id;
-                          return (
-                            <a
-                              key={organization.id}
-                              href={`/organizer/${organization.id}/tasks`}
-                              aria-current={selected ? "true" : undefined}
-                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left hover:bg-[var(--kzn-bg)] ${
-                                selected ? "bg-[var(--kzn-secondary-bg)]" : ""
-                              }`}
-                            >
+                        {accounts.map((account) => {
+                          const selected = active && currentUser?.id === account.id;
+                          const pendingReports = isOrganizer ? stats?.pending_organizer_submissions_by_organizer?.[account.id] ?? 0 : 0;
+                          const subtitle = isOrganizer ? account.department : `${account.points_balance} б.`;
+                          const rowClassName = `flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-left hover:bg-[var(--kzn-bg)] ${
+                            selected ? "bg-[var(--kzn-secondary-bg)]" : ""
+                          }`;
+                          const content = (
+                            <>
                               <span className="min-w-0">
-                                <span className="block text-sm font-semibold">{organization.name}</span>
-                                {organization.department && (
-                                  <span className="mt-0.5 block text-xs text-slate-600">{organization.department}</span>
+                                <span className="block text-sm font-semibold">{account.name}</span>
+                                {subtitle && (
+                                  <span className="mt-0.5 block text-xs text-slate-600">{subtitle}</span>
                                 )}
                               </span>
-                              {selected && <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--kzn-blue)]" />}
+                              <span className="flex shrink-0 items-center gap-2">
+                                {pendingReports > 0 && (
+                                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[11px] leading-none font-bold text-slate-950">
+                                    <span className="sr-only">Отчётов на проверке: </span>
+                                    {pendingReports}
+                                  </span>
+                                )}
+                                {selected && <Check aria-hidden="true" className="h-4 w-4 text-[var(--kzn-blue)]" />}
+                              </span>
+                            </>
+                          );
+                          return isOrganizer ? (
+                            <a key={account.id} href={`/organizer/${account.id}/tasks`} aria-current={selected ? "true" : undefined} className={rowClassName}>
+                              {content}
                             </a>
+                          ) : (
+                            <button key={account.id} type="button" onClick={() => selectResident(account.id)} aria-current={selected ? "true" : undefined} className={rowClassName}>
+                              {content}
+                            </button>
                           );
                         })}
                       </div>
@@ -202,42 +235,24 @@ export default function App() {
           </div>
 
           <div className="col-start-2 row-start-1 flex min-w-0 items-center justify-end gap-2 lg:col-start-3 lg:gap-3">
-            <button
-              type="button"
-              onClick={handleReset}
-              disabled={resetting}
-              title="Сбросить демо-данные к исходному состоянию"
-              aria-label="Сбросить демо-данные"
-              className="shrink-0 rounded-lg border border-white/20 bg-white/5 p-2 text-slate-200 transition hover:bg-white/15 disabled:opacity-50"
-            >
-              <RotateCcw aria-hidden="true" className={`h-3.5 w-3.5 ${resetting ? "animate-spin" : ""}`} />
-            </button>
             <div className="min-w-0 text-right">
-              {role === "resident" && residents.length > 1 ? (
-                <select
-                  aria-label="Выбрать жителя"
-                  value={resident?.id ?? ""}
-                  onChange={(event) => {
-                    sessionStorage.setItem(RESIDENT_STORAGE_KEY, event.target.value);
-                    setResidentId(Number(event.target.value));
-                  }}
-                  className="w-full max-w-48 cursor-pointer rounded-lg border border-white/20 bg-white/10 px-1.5 py-1 text-xs font-medium text-white sm:px-2 sm:text-sm"
-                >
-                  {residents.map((item) => (
-                    <option key={item.id} value={item.id} className="text-slate-900">
-                      {item.name} · {item.points_balance} б.
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <div className="text-xs font-semibold sm:text-sm">{accountName || "Демо-прототип"}</div>
-              )}
+              <div className="truncate text-xs font-semibold sm:text-sm">{accountName || "Демо-прототип"}</div>
               {role === "resident" && currentUser?.department && (
                 <div className="hidden truncate text-xs text-slate-300 lg:block" title={currentUser.department}>
                   {currentUser.department}
                 </div>
               )}
             </div>
+            <button
+              type="button"
+              onClick={handleReset}
+              disabled={resetting}
+              title="Сбросить демо-данные к исходному состоянию"
+              aria-label="Сбросить демо-данные"
+              className="shrink-0 cursor-pointer rounded-lg border border-white/20 bg-white/5 p-2 text-slate-200 transition hover:bg-white/15 disabled:opacity-50"
+            >
+              <RotateCcw aria-hidden="true" className={`h-3.5 w-3.5 ${resetting ? "animate-spin" : ""}`} />
+            </button>
           </div>
         </div>
       </header>
