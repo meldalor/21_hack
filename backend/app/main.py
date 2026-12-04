@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFi
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StrictInt, field_validator
+from pydantic import BaseModel, Field, StrictBool, StrictInt, field_validator
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -21,6 +21,13 @@ from app.addresses import (
     AddressDirectoryUnavailableError,
     suggest_addresses,
     verify_address,
+)
+from app.approval_settings import (
+    AUTO_APPROVAL_CONFIDENCE,
+    TASK_AUTO_APPROVAL,
+    auto_approval_enabled,
+    report_auto_approval_key,
+    save_auto_approval,
 )
 from app.database import BASE_DIR, SessionLocal, get_db, init_db
 from app.models import (
@@ -214,6 +221,10 @@ class TaskModerationRequest(BaseModel):
 class SubmissionReviewRequest(BaseModel):
     decision: str  # approved | needs_revision | rejected
     comment: str = ""
+
+
+class AutoApprovalRequest(BaseModel):
+    enabled: StrictBool
 
 
 class RedeemRequest(BaseModel):
@@ -735,6 +746,37 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/api/settings/auto-approval/tasks")
+def get_task_auto_approval(db: Session = Depends(get_db)):
+    return {"enabled": auto_approval_enabled(db, TASK_AUTO_APPROVAL), "min_confidence": AUTO_APPROVAL_CONFIDENCE}
+
+
+@app.patch("/api/settings/auto-approval/tasks")
+def set_task_auto_approval(payload: AutoApprovalRequest, db: Session = Depends(get_db)):
+    save_auto_approval(db, TASK_AUTO_APPROVAL, payload.enabled)
+    return {"enabled": payload.enabled, "min_confidence": AUTO_APPROVAL_CONFIDENCE}
+
+
+def _organizer_approval_key(db: Session, organizer_id: int) -> str:
+    organizer = db.get(User, organizer_id)
+    if organizer is None or organizer.role != "organizer":
+        raise HTTPException(status_code=404, detail="Организация не найдена.")
+    return report_auto_approval_key(organizer_id)
+
+
+@app.get("/api/organizers/{organizer_id}/settings/auto-approval/reports")
+def get_report_auto_approval(organizer_id: int, db: Session = Depends(get_db)):
+    key = _organizer_approval_key(db, organizer_id)
+    return {"enabled": auto_approval_enabled(db, key), "min_confidence": AUTO_APPROVAL_CONFIDENCE}
+
+
+@app.patch("/api/organizers/{organizer_id}/settings/auto-approval/reports")
+def set_report_auto_approval(organizer_id: int, payload: AutoApprovalRequest, db: Session = Depends(get_db)):
+    key = _organizer_approval_key(db, organizer_id)
+    save_auto_approval(db, key, payload.enabled)
+    return {"enabled": payload.enabled, "min_confidence": AUTO_APPROVAL_CONFIDENCE}
+
+
 @app.get("/api/addresses/suggest")
 def get_address_suggestions(q: str = Query("", max_length=300)):
     try:
@@ -1016,7 +1058,7 @@ def list_participations(resident_id: int = Query(1), db: Session = Depends(get_d
 def _apply_task_premoderation(db: Session, task: Task) -> None:
     precheck = run_task_premoderation(db, task)
     task.ai_precheck_json = json.dumps(precheck, ensure_ascii=False)
-    task.auto_moderated = precheck["auto_approve"]
+    task.auto_moderated = precheck["auto_approve"] and auto_approval_enabled(db, TASK_AUTO_APPROVAL)
     task.status = "approved" if task.auto_moderated else "pending_moderation"
     task.moderation_comment = "Задание автоматически согласовано по результатам проверки ИИ." if task.auto_moderated else None
 

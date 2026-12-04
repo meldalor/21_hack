@@ -74,16 +74,17 @@ def test_resubmitting_same_photo_after_needs_revision_is_not_duplicate(manual_pa
         assert sub_other["status"] == "pending_organizer"
 
 
-@pytest.mark.parametrize(("recommendation", "confidence", "checks_case", "attach_photo", "approved"), [
-    ("approve", 0.85, "full", False, True),
-    ("approve", 0.849, "full", False, False),
-    ("approve", None, "full", False, False),
-    ("approve", 0.99, "partial", False, False),
-    ("approve", 0.99, "uncertain", False, False),
-    ("approve", 0.99, "full", True, False),
-    ("needs_revision", 0.99, "full", False, False),
+@pytest.mark.parametrize(("recommendation", "confidence", "checks_case", "attach_photo", "enabled", "approved"), [
+    ("approve", 0.85, "full", False, True, True),
+    ("approve", 0.849, "full", False, True, False),
+    ("approve", None, "full", False, True, False),
+    ("approve", 0.99, "partial", False, True, False),
+    ("approve", 0.99, "uncertain", False, True, False),
+    ("approve", 0.99, "full", True, True, False),
+    ("needs_revision", 0.99, "full", False, True, False),
+    ("approve", 0.99, "full", False, False, False),
 ])
-def test_text_report_auto_approval(monkeypatch, recommendation, confidence, checks_case, attach_photo, approved):
+def test_text_report_auto_approval(monkeypatch, recommendation, confidence, checks_case, attach_photo, enabled, approved):
     with TestClient(app) as client:
         client.post("/api/demo/reset")
         # Older tasks use the legacy mode in storage and share the same report flow.
@@ -93,6 +94,15 @@ def test_text_report_auto_approval(monkeypatch, recommendation, confidence, chec
         tasks = client.get("/api/tasks", params={"role": "resident"}).json()
         task = next(task for task in tasks if task["id"] == 4)
         assert task["verification_mode"] == "manual"
+        organizer_id = task["organizer_id"]
+        report_setting = f"/api/organizers/{organizer_id}/settings/auto-approval/reports"
+        assert client.get(report_setting).json() == {"enabled": True, "min_confidence": 0.85}
+        assert client.patch(report_setting, json={"enabled": enabled}).json()["enabled"] is enabled
+        assert client.get(report_setting).json()["enabled"] is enabled
+        other_id = next(user["id"] for user in client.get("/api/users").json()
+                        if user["role"] == "organizer" and user["id"] != organizer_id)
+        assert client.get(f"/api/organizers/{other_id}/settings/auto-approval/reports").json()["enabled"] is True
+        assert client.get("/api/settings/auto-approval/tasks").json()["enabled"] is True
         checks = [
             {"criterion": criterion, "status": "pass", "reason": "Тестовая оценка."}
             for criterion in task["criteria"][:2]
@@ -121,6 +131,8 @@ def test_text_report_auto_approval(monkeypatch, recommendation, confidence, chec
         assert sub["task_verification_mode"] == "manual"
         assert sub["auto_processed"] is approved
         assert resp.json()["points_awarded"] == (task["points"] if approved else 0)
+        if not enabled:
+            assert sub["ai_verdict"] == "approve"
         if approved:
             assert client.post("/api/tasks/4/submit", data=data).status_code == 400
             assert client.get("/api/users/1/profile").json()["user"]["points_balance"] == resp.json()["new_balance"]
@@ -172,6 +184,17 @@ def test_task_auto_approval_create_and_resubmit(monkeypatch):
         assert client.put(url, json=payload).json()["status"] == "pending_moderation"
         model["aspect_checks"][1]["status"] = "pass"
         assert client.put(url, json={**payload, "points": 2500}).json()["status"] == "pending_moderation"
+
+        task_setting = "/api/settings/auto-approval/tasks"
+        assert client.get(task_setting).json()["enabled"] is True
+        assert client.patch(task_setting, json={"enabled": False}).json()["enabled"] is False
+        assert client.get(task_setting).json()["enabled"] is False
+        updated = client.put(url, json=payload).json()
+        assert updated["status"] == "pending_moderation"
+        assert updated["ai_precheck"]["verdict"] == "approve"
+        report_setting = f"/api/organizers/{payload['organizer_id']}/settings/auto-approval/reports"
+        assert client.get(report_setting).json()["enabled"] is True
+        assert client.patch(task_setting, json={"enabled": True}).json()["enabled"] is True
         assert client.put(url, json=payload).json()["auto_moderated"] is True
 
 

@@ -7,6 +7,7 @@ import { MyTasksTab } from "../components/organizer/MyTasksTab";
 import { OrganizerTaskDetail } from "../components/organizer/OrganizerTaskDetail";
 import { TaskFormTab } from "../components/organizer/TaskFormTab";
 import { ReportsQueueTab } from "../components/organizer/ReportsQueueTab";
+import { AutoApprovalSwitch } from "../components/AutoApprovalSwitch";
 
 interface Props {
   route: OrganizerRoute;
@@ -122,6 +123,8 @@ export function OrganizerPage({ route, organizer, refreshTick, onDataChange }: P
           )}
         </a>
       </nav>
+
+      <AutoApprovalSwitch key={organizerId} organizerId={organizerId} refreshTick={refreshTick} />
 
       {notice && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">

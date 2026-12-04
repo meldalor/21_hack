@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
+from app.approval_settings import AUTO_APPROVAL_CONFIDENCE, auto_approval_enabled, report_auto_approval_key
 from app.models import PointTransaction, Submission, Task
 from app.validation import (
     LOW_EFFORT_PATTERNS,
@@ -22,7 +23,6 @@ from app.validation import (
 OFFLINE_SPAM_PHRASES = ("онлайн казино", "ставки на спорт", "букмекер", "криптобирж", "кредит без проверки")
 
 KAZAN_TZ = timezone(timedelta(hours=3))
-AUTO_APPROVAL_CONFIDENCE = 0.85
 TASK_REVIEW_ASPECTS = ("Критерии проверки", "Соразмерность баллов", "Согласованность и регламент")
 
 _token_cache: dict[str, Any] = {"token": None, "expires_at": 0.0}
@@ -777,6 +777,7 @@ def run_submission_verification(
             and confidence >= AUTO_APPROVAL_CONFIDENCE
             and not photo_path
             and not task.requires_photo
+            and auto_approval_enabled(db, report_auto_approval_key(task.organizer_id))
         )
     else:
         source = "local_fallback"

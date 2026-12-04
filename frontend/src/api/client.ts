@@ -40,10 +40,31 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+interface AutoApprovalSetting {
+  enabled: boolean;
+  min_confidence: number;
+}
+
+function autoApprovalPath(organizerId?: number) {
+  return organizerId === undefined
+    ? "/api/settings/auto-approval/tasks"
+    : `/api/organizers/${organizerId}/settings/auto-approval/reports`;
+}
+
 export const api = {
   getUsers: () => request<User[]>("/api/users"),
 
   getProfile: (userId: number) => request<UserProfile>(`/api/users/${userId}/profile`),
+
+  getAutoApproval: (organizerId?: number, signal?: AbortSignal) =>
+    request<AutoApprovalSetting>(autoApprovalPath(organizerId), { signal }),
+
+  setAutoApproval: (enabled: boolean, organizerId?: number) =>
+    request<AutoApprovalSetting>(autoApprovalPath(organizerId), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }),
 
   suggestAddresses: (query: string, signal?: AbortSignal) =>
     request<AddressSuggestResponse>(`/api/addresses/suggest?q=${encodeURIComponent(query)}`, { signal }),
