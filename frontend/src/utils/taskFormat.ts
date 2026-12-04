@@ -118,7 +118,7 @@ export function formatReportAcceptHuman(task: Task): string {
   return `Отчёт принимается до ${formatKazanDateTime(task.report_deadline_at)} (Казань, UTC+3)`;
 }
 
-export const TEXT_REPORT_VERIFICATION_LABEL = "Текстовый отчёт (проверка организатором + рекомендации ИИ)";
+export const TEXT_REPORT_VERIFICATION_LABEL = "Текстовый отчёт (проверка ИИ, при необходимости — организатором)";
 
 export function formatVerificationMode(mode: string): string {
   switch (mode) {

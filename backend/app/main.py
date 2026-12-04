@@ -546,6 +546,7 @@ def _serialize_task(task: Task, include_codes: bool = False) -> dict[str, Any]:
         "available_codes_count": sum(1 for c in codes if c.get("used_by") is None),
         "participant_note": task.participant_note,
         "status": task.status,
+        "auto_moderated": task.auto_moderated,
         "moderation_comment": task.moderation_comment,
         "ai_precheck": _parse_json(task.ai_precheck_json, None),
         "created_at": task.created_at.isoformat() if task.created_at else None,
@@ -1012,6 +1013,14 @@ def list_participations(resident_id: int = Query(1), db: Session = Depends(get_d
     }
 
 
+def _apply_task_premoderation(db: Session, task: Task) -> None:
+    precheck = run_task_premoderation(db, task)
+    task.ai_precheck_json = json.dumps(precheck, ensure_ascii=False)
+    task.auto_moderated = precheck["auto_approve"]
+    task.status = "approved" if task.auto_moderated else "pending_moderation"
+    task.moderation_comment = "Задание автоматически согласовано по результатам проверки ИИ." if task.auto_moderated else None
+
+
 @app.post("/api/tasks", status_code=201)
 def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
     organizer = db.get(User, payload.organizer_id)
@@ -1043,8 +1052,7 @@ def create_task(payload: TaskCreate, db: Session = Depends(get_db)):
     db.add(task)
     db.flush()
 
-    precheck = run_task_premoderation(db, task)
-    task.ai_precheck_json = json.dumps(precheck, ensure_ascii=False)
+    _apply_task_premoderation(db, task)
 
     db.commit()
     db.refresh(task)
@@ -1070,11 +1078,7 @@ def update_and_resubmit_task(task_id: int, payload: TaskCreate, db: Session = De
             [{"code": c.strip().upper(), "used_by": None} for c in payload.offline_codes if c.strip()],
             ensure_ascii=False,
         )
-    task.status = "pending_moderation"
-    task.moderation_comment = None
-
-    precheck = run_task_premoderation(db, task)
-    task.ai_precheck_json = json.dumps(precheck, ensure_ascii=False)
+    _apply_task_premoderation(db, task)
     db.commit()
     db.refresh(task)
     return _serialize_task(task, include_codes=True)
@@ -1102,6 +1106,7 @@ def moderate_task(task_id: int, payload: TaskModerationRequest, db: Session = De
         raise HTTPException(status_code=400, detail="При возврате/отклонении укажите причину")
 
     task.status = payload.decision
+    task.auto_moderated = False
     task.moderation_comment = (
         payload.comment.strip()
         if payload.comment.strip()

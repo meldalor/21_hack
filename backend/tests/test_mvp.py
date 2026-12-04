@@ -270,7 +270,7 @@ def test_full_hackathon_case2_flow(manual_park_task, park_poll_answers):
         assert reviewed.status_code == 200
         assert reviewed.json()["points_awarded"] == 15
 
-        # 8. Auto-approve endpoint is removed; new tasks always require manual moderation
+        # 8. With GigaChat unavailable, a new task still goes to manual moderation.
         removed_toggle = client.patch("/api/settings/auto-approve", json={"enabled": True})
         assert removed_toggle.status_code == 404
 
@@ -297,7 +297,7 @@ def test_full_hackathon_case2_flow(manual_park_task, park_poll_answers):
         assert new_task.status_code == 201
         assert new_task.json()["status"] == "pending_moderation"
         assert new_task.json()["verification_mode"] == "manual"
-        assert "auto_moderated" not in new_task.json()
+        assert new_task.json()["auto_moderated"] is False
 
         # 9. Moderation stats reflect automation & caught duplicates (without auto-approve fields)
         stats = client.get("/api/stats").json()

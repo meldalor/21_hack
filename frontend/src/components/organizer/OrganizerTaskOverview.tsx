@@ -42,7 +42,7 @@ export function OrganizerTaskOverview({ task, onOpen }: Props) {
           </h2>
           <p className={`mt-2 flex items-center gap-1.5 text-xs font-semibold ${status.color}`}>
             <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
-            {status.label}
+            {task.status === "approved" && task.auto_moderated ? "Опубликовано автоматически" : status.label}
           </p>
         </div>
         <p className="shrink-0 pt-0.5 text-base font-semibold text-emerald-800 sm:text-lg">

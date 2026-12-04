@@ -297,7 +297,9 @@ export function TaskDetailView({
               <span className={`inline-flex items-center gap-1 rounded px-2.5 py-0.5 text-xs font-semibold ${statusInfo.cls}`}>
                 {effStatus === "escalated_moderator" && <ShieldAlert className="h-3.5 w-3.5" />}
                 {effStatus === "approved" && <CheckCircle2 className="h-3.5 w-3.5" />}
-                {statusInfo.label}
+                {effStatus === "approved" && task.verification_mode === "manual" && latestSub?.auto_processed
+                  ? "Подтверждено автоматически"
+                  : statusInfo.label}
               </span>
             )}
             <h1 className="break-words text-xl font-semibold leading-snug text-[var(--kzn-navy)] sm:text-2xl">

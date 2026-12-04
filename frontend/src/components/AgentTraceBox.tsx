@@ -125,7 +125,7 @@ export function AgentTraceBox({
               )}
               {!reportRecommendation && typeof confidence === "number" && (
                 <span className="text-xs font-normal text-slate-600">
-                  уверенность {Math.round(confidence * 100)}%
+                  уверенность {Math.floor(confidence * 100)}%
                 </span>
               )}
             </div>

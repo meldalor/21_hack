@@ -145,6 +145,7 @@ export interface Task {
   participant_note: string | null;
 
   status: "pending_moderation" | "approved" | "rejected" | "completed";
+  auto_moderated: boolean;
   moderation_comment: string | null;
   ai_precheck: TaskPrecheck | null;
   created_at: string | null;

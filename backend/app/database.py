@@ -30,6 +30,7 @@ _TASK_MIGRATION_COLUMNS: dict[str, str] = {
     "criteria_json": "TEXT",
     "photo_requirement_note": "TEXT",
     "participant_note": "TEXT",
+    "auto_moderated": "BOOLEAN NOT NULL DEFAULT 0",
 }
 
 

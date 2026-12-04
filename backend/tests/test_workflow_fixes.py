@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -73,8 +74,16 @@ def test_resubmitting_same_photo_after_needs_revision_is_not_duplicate(manual_pa
         assert sub_other["status"] == "pending_organizer"
 
 
-@pytest.mark.parametrize("recommendation", ["approve", "needs_revision"])
-def test_ai_recommendation_leaves_decision_to_organizer(monkeypatch, recommendation):
+@pytest.mark.parametrize(("recommendation", "confidence", "checks_case", "attach_photo", "approved"), [
+    ("approve", 0.85, "full", False, True),
+    ("approve", 0.849, "full", False, False),
+    ("approve", None, "full", False, False),
+    ("approve", 0.99, "partial", False, False),
+    ("approve", 0.99, "uncertain", False, False),
+    ("approve", 0.99, "full", True, False),
+    ("needs_revision", 0.99, "full", False, False),
+])
+def test_text_report_auto_approval(monkeypatch, recommendation, confidence, checks_case, attach_photo, approved):
     with TestClient(app) as client:
         client.post("/api/demo/reset")
         # Older tasks use the legacy mode in storage and share the same report flow.
@@ -82,30 +91,88 @@ def test_ai_recommendation_leaves_decision_to_organizer(monkeypatch, recommendat
             db.get(Task, 4).verification_mode = "ai_assist"
             db.commit()
         tasks = client.get("/api/tasks", params={"role": "resident"}).json()
-        assert next(task for task in tasks if task["id"] == 4)["verification_mode"] == "manual"
+        task = next(task for task in tasks if task["id"] == 4)
+        assert task["verification_mode"] == "manual"
+        checks = [
+            {"criterion": criterion, "status": "pass", "reason": "Тестовая оценка."}
+            for criterion in task["criteria"][:2]
+        ]
+        if checks_case == "partial":
+            checks.pop()
+        elif checks_case == "uncertain":
+            checks[0]["status"] = "uncertain"
         monkeypatch.setattr("app.moderation._call_gigachat_json", lambda **_: {
             "verdict": recommendation,
-            "confidence": 0.99,
-            "criteria_checks": [{
-                "criterion": "Место указано",
-                "status": "pass" if recommendation == "approve" else "fail",
-                "reason": "Тестовая оценка.",
-            }],
+            "confidence": confidence,
+            "criteria_checks": checks,
         })
+        data = {
+            "resident_id": "1",
+            "report_text": "В сквере на Пушкина главную дорожку расчистили, у бокового входа остался лёд.",
+        }
         resp = client.post(
             "/api/tasks/4/submit",
-            data={
-                "resident_id": "1",
-                "report_text": "Посмотрел двор, всё норм.",
-            },
+            data=data,
+            files={"photo": ("park.png", b"\x89PNG\r\n\x1a\nphoto", "image/png")} if attach_photo else None,
         )
         assert resp.status_code == 201
         sub = resp.json()["submission"]
-        assert sub["status"] == "pending_organizer"
+        assert sub["status"] == ("approved" if approved else "pending_organizer")
         assert sub["task_verification_mode"] == "manual"
-        assert sub["ai_verdict"] == recommendation
-        assert sub["auto_processed"] is False
-        assert resp.json()["points_awarded"] == 0
+        assert sub["auto_processed"] is approved
+        assert resp.json()["points_awarded"] == (task["points"] if approved else 0)
+        if approved:
+            assert client.post("/api/tasks/4/submit", data=data).status_code == 400
+            assert client.get("/api/users/1/profile").json()["user"]["points_balance"] == resp.json()["new_balance"]
+
+
+def test_task_auto_approval_create_and_resubmit(monkeypatch):
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+        model = {
+            "verdict": "approve",
+            "confidence": 0.85,
+            "aspect_checks": [
+                {"aspect": aspect, "status": "pass"}
+                for aspect in ("Критерии проверки", "Соразмерность баллов", "Согласованность и регламент")
+            ],
+        }
+        monkeypatch.setattr("app.moderation._call_gigachat_json", lambda **_: model)
+        payload = {
+            "organizer_id": 2,
+            "title": "Проверка читаемости схемы входов",
+            "description": "Соберите замечания к опубликованной схеме входов.",
+            "category": "monitoring",
+            "location_type": "online",
+            "schedule_mode": "flexible",
+            "report_deadline_at": (datetime.now(timezone.utc) + timedelta(days=14)).isoformat(),
+            "duration_minutes": 15,
+            "steps_instructions": "Откройте схему и найдите на ней главный вход.",
+            "criteria": ["Указано, удалось ли найти главный вход"],
+            "points": 30,
+            "verification_mode": "manual",
+        }
+        created = client.post("/api/tasks", json=payload)
+        assert created.status_code == 201, created.text
+        task = created.json()
+        assert task["status"] == "approved"
+        assert task["auto_moderated"] is True
+        assert task["id"] in {item["id"] for item in client.get("/api/tasks?role=resident").json()}
+
+        model["confidence"] = 0.849
+        url = f"/api/tasks/{task['id']}"
+        updated = client.put(url, json=payload)
+        assert updated.status_code == 200
+        assert updated.json()["status"] == "pending_moderation"
+        assert updated.json()["auto_moderated"] is False
+        assert task["id"] not in {item["id"] for item in client.get("/api/tasks?role=resident").json()}
+
+        model["confidence"] = 0.99
+        model["aspect_checks"][1]["status"] = "warn"
+        assert client.put(url, json=payload).json()["status"] == "pending_moderation"
+        model["aspect_checks"][1]["status"] = "pass"
+        assert client.put(url, json={**payload, "points": 2500}).json()["status"] == "pending_moderation"
+        assert client.put(url, json=payload).json()["auto_moderated"] is True
 
 
 def test_organizer_edit_resends_to_moderation_and_complete_closes_task():
