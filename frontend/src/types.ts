@@ -1,7 +1,7 @@
 export type Role = "resident" | "organizer" | "moderator";
 export type LocationType = "address" | "multi" | "online";
 export type ScheduleMode = "flexible" | "fixed";
-export type VerificationMode = "manual" | "poll" | "code" | "ai_assist";
+export type VerificationMode = "manual" | "poll" | "code";
 
 export interface User {
   id: number;

@@ -636,7 +636,7 @@ export function TaskDetailView({
             </div>
           )}
 
-          {(task.verification_mode === "manual" || task.verification_mode === "ai_assist") && (
+          {task.verification_mode === "manual" && (
             <>
               <div>
                 <div className="mb-1.5 flex items-center justify-between gap-2">

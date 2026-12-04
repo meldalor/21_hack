@@ -9,6 +9,7 @@ interface Props {
   confidence?: number | null;
   trace?: AgentTraceStep[];
   defaultOpen?: boolean;
+  reportRecommendation?: boolean;
 }
 
 const VERDICT_LABELS: Record<string, string> = {
@@ -39,7 +40,7 @@ const TOOL_LABELS: Record<string, string> = {
   verify_embedded_poll: "Проверка мини-опроса",
   verify_offline_code: "Проверка кода",
   check_report_completeness: "Полнота отчёта",
-  check_antifraud_duplicates: "Анти-фрод (SHA-256 и текст)",
+  check_antifraud_duplicates: "Поиск повторов текста и фото",
   decompose_task_criteria: "Декомпозиция критериев",
   verify_criteria_eval: "Оценка по критериям",
   semantic_relevance_eval: "Семантическая оценка",
@@ -67,16 +68,24 @@ export function AgentTraceBox({
   confidence,
   trace = [],
   defaultOpen = false,
+  reportRecommendation = false,
 }: Props) {
   const [open, setOpen] = useState(defaultOpen);
+  const visibleTrace = reportRecommendation
+    ? trace.filter((step) => step.tool !== "decompose_task_criteria" && step.tool !== "routing_decision")
+    : trace;
+  const usedFallback = reportRecommendation && visibleTrace.some((step) => step.detail.startsWith("[local_fallback]"));
+  const displayedSummary = usedFallback
+    ? "ИИ не оценил отчёт. Сверьте его с критериями задания."
+    : reportRecommendation ? summary?.replace(/\s*\(SHA-256\)/g, "") : summary;
 
   if (!summary && trace.length === 0) return null;
 
   const isHighRisk = Boolean(verdict && (verdict.includes("high") || verdict.includes("duplicate_detected")));
   const isWarn = Boolean(
     !isHighRisk &&
-      verdict &&
-      (verdict.includes("needs_fix") || verdict.includes("needs_revision") || verdict.includes("needs_human") || verdict.includes("medium"))
+      (usedFallback || (verdict &&
+        (verdict.includes("needs_fix") || verdict.includes("needs_revision") || verdict.includes("needs_human") || verdict.includes("medium"))))
   );
 
   return (
@@ -109,33 +118,37 @@ export function AgentTraceBox({
                       : "border-teal-200 bg-white text-teal-800"
                   }`}
                 >
-                  {formatVerdictBadge(verdict)}
+                  {usedFallback ? "Оценка ИИ недоступна" : reportRecommendation && verdict === "needs_revision"
+                    ? "Рекомендовано вернуть на доработку"
+                    : formatVerdictBadge(verdict)}
                 </span>
               )}
-              {typeof confidence === "number" && (
+              {!reportRecommendation && typeof confidence === "number" && (
                 <span className="text-xs font-normal text-slate-600">
                   уверенность {Math.round(confidence * 100)}%
                 </span>
               )}
             </div>
-            {summary && <p className="mt-1 text-slate-700">{summary}</p>}
+            {displayedSummary && <p className="mt-1 text-slate-700">{displayedSummary}</p>}
+            {reportRecommendation && <p className="mt-1 text-xs text-slate-600">Решение по отчёту принимает организатор.</p>}
           </div>
         </div>
-        {trace.length > 0 && (
+        {visibleTrace.length > 0 && (
           <button
             type="button"
+            aria-expanded={open}
             onClick={() => setOpen((v) => !v)}
             className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100"
           >
-            <span>Шаги ({trace.length})</span>
+            <span>{reportRecommendation ? "Подробности" : `Шаги (${visibleTrace.length})`}</span>
             {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
         )}
       </div>
 
-      {open && trace.length > 0 && (
+      {open && visibleTrace.length > 0 && (
         <ol className="mt-2.5 space-y-2 border-t border-teal-200/70 pt-2.5">
-          {trace.map((step) => (
+          {visibleTrace.map((step) => (
             <li key={`${step.step}-${step.tool}`} className="flex items-start gap-2 text-xs text-slate-700">
               {step.status === "ok" && <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--kzn-green)]" />}
               {step.status === "warn" && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--kzn-warn)]" />}
@@ -143,16 +156,26 @@ export function AgentTraceBox({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-semibold text-slate-800">
-                    #{step.step} {TOOL_LABELS[step.tool] ?? step.tool}
+                    {!reportRecommendation && `#${step.step} `}{TOOL_LABELS[step.tool] ?? step.tool}
                   </span>
-                  <span className="rounded bg-white/80 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
-                    {step.tool}
-                  </span>
-                  {typeof step.duration_ms === "number" && (
-                    <span className="text-slate-400">({step.duration_ms} мс)</span>
+                  {!reportRecommendation && (
+                    <>
+                      <span className="rounded bg-white/80 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
+                        {step.tool}
+                      </span>
+                      {typeof step.duration_ms === "number" && (
+                        <span className="text-slate-400">({step.duration_ms} мс)</span>
+                      )}
+                    </>
                   )}
                 </div>
-                <div className="mt-0.5 text-slate-600">{step.detail}</div>
+                <div className="mt-0.5 text-slate-600">
+                  {reportRecommendation
+                    ? step.tool === "verify_criteria_eval"
+                      ? usedFallback ? "Критерии для проверки организатором." : "Оценка GigaChat по каждому критерию."
+                      : step.detail.replace(/\s*\(SHA-256\)/g, "").replace("симв..", "симв.")
+                    : step.detail}
+                </div>
 
                 {step.checks && step.checks.length > 0 && (
                   <ul className="mt-1.5 space-y-1 rounded-lg border border-teal-200/60 bg-white/80 p-2">

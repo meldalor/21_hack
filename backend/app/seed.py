@@ -362,10 +362,10 @@ def seed_database(db: Session, force_reset: bool = False) -> None:
         points=15,
         is_one_time=True,
         requires_photo=False,
-        verification_mode="ai_assist",
+        verification_mode="manual",
         participant_note="Не подходите к технике, которая чистит снег. Достаточно описать место в отчёте.",
         status="approved",
-        moderation_comment="Согласовано с ИИ-автопроверкой отчётов.",
+        moderation_comment="Согласовано. Отчёты проверяет организатор с подсказкой ИИ.",
         ai_precheck_json=build_precheck(
             "Чёткие критерии для ИИ-верификации отчёта.",
             (

@@ -51,10 +51,9 @@ UPLOADS_DIR = Path(os.getenv("UPLOADS_DIR", str(BASE_DIR / "uploads"))).resolve(
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 KAZAN_TZ = timezone(timedelta(hours=3))
-PHOTO_SUPPORTED_MODES = {"manual", "ai_assist"}
 ALLOWED_LOCATION_TYPES = {"address", "multi", "online"}
 ALLOWED_SCHEDULE_MODES = {"flexible", "fixed"}
-ALLOWED_VERIFICATION_MODES = {"manual", "poll", "code", "ai_assist"}
+ALLOWED_VERIFICATION_MODES = {"manual", "poll", "code"}
 
 
 @asynccontextmanager
@@ -224,6 +223,10 @@ class RedeemRequest(BaseModel):
 # ---------- Helpers ----------
 
 
+def _normalize_verification_mode(mode: str) -> str:
+    return "manual" if mode == "ai_assist" else mode
+
+
 def _parse_json(raw: str | None, default: Any) -> Any:
     if not raw:
         return default
@@ -244,6 +247,7 @@ def _verify_task_address(address: str) -> dict[str, Any]:
 
 
 def _validate_and_normalize_task_payload(payload: TaskCreate, previous_task: Task | None = None) -> dict[str, Any]:
+    verification_mode = _normalize_verification_mode(payload.verification_mode)
     title = payload.title.strip()
     description = payload.description.strip()
     if len(title) < MIN_TASK_TITLE_LENGTH:
@@ -257,10 +261,10 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, previous_task: Tas
             detail=f"Описание и цель задания должны содержать минимум {MIN_TASK_DESCRIPTION_LENGTH} символов.",
         )
 
-    if payload.verification_mode not in ALLOWED_VERIFICATION_MODES:
+    if verification_mode not in ALLOWED_VERIFICATION_MODES:
         raise HTTPException(status_code=422, detail="Неизвестный способ подтверждения.")
 
-    if payload.requires_photo and payload.verification_mode not in PHOTO_SUPPORTED_MODES:
+    if payload.requires_photo and verification_mode != "manual":
         raise HTTPException(
             status_code=422,
             detail="Требование фото доступно только для способов подтверждения, поддерживающих вложения.",
@@ -425,7 +429,7 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, previous_task: Tas
             raise HTTPException(status_code=422, detail=f"{field_label}: {prohibited}")
 
     # Mode-specific pre-validation (poll questions / offline codes)
-    if payload.verification_mode == "poll":
+    if verification_mode == "poll":
         raw_questions = (
             [q.model_dump() for q in payload.poll_questions]
             if payload.poll_questions is not None
@@ -450,7 +454,7 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, previous_task: Tas
             if prohibited_q:
                 raise HTTPException(status_code=422, detail=f"Мини-опрос: {prohibited_q}")
 
-    elif payload.verification_mode == "code":
+    elif verification_mode == "code":
         raw_codes = (
             [c.strip().upper() for c in payload.offline_codes if c and c.strip()]
             if payload.offline_codes is not None
@@ -498,7 +502,7 @@ def _validate_and_normalize_task_payload(payload: TaskCreate, previous_task: Tas
         "is_one_time": payload.is_one_time,
         "requires_photo": payload.requires_photo,
         "photo_requirement_note": photo_note,
-        "verification_mode": payload.verification_mode,
+        "verification_mode": verification_mode,
         "participant_note": participant_note,
     }
 
@@ -536,7 +540,7 @@ def _serialize_task(task: Task, include_codes: bool = False) -> dict[str, Any]:
         "is_one_time": task.is_one_time,
         "requires_photo": task.requires_photo,
         "photo_requirement_note": task.photo_requirement_note,
-        "verification_mode": task.verification_mode,
+        "verification_mode": _normalize_verification_mode(task.verification_mode),
         "poll_questions": _parse_json(task.poll_questions_json, []),
         "offline_codes": codes if include_codes else [],
         "available_codes_count": sum(1 for c in codes if c.get("used_by") is None),
@@ -558,7 +562,7 @@ def _serialize_submission(sub: Submission) -> dict[str, Any]:
         "task_id": sub.task_id,
         "task_title": task.title if task else "",
         "task_points": task.points if task else 0,
-        "task_verification_mode": task.verification_mode if task else "manual",
+        "task_verification_mode": _normalize_verification_mode(task.verification_mode) if task else "manual",
         "task_conditions": task.conditions if task else "",
         "task_criteria": task_criteria,
         "task_requires_photo": task.requires_photo if task else False,
@@ -1175,7 +1179,7 @@ async def submit_task_report(
         photo_ext = ext if ext in ALLOWED_PHOTO_EXTENSIONS else ".jpg"
 
     # Server-side enforcement of required photo
-    if task.requires_photo and task.verification_mode in PHOTO_SUPPORTED_MODES and not raw_bytes:
+    if task.requires_photo and _normalize_verification_mode(task.verification_mode) == "manual" and not raw_bytes:
         raise HTTPException(
             status_code=400,
             detail="Для этого задания обязательно приложить фотографию.",

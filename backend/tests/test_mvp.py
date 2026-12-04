@@ -251,7 +251,7 @@ def test_full_hackathon_case2_flow(manual_park_task, park_poll_answers):
         assert reused_code.json()["submission"]["status"] == "rejected"
         assert reused_code.json()["submission"]["ai_verdict"] == "code_already_used"
 
-        # 7. AI-assisted task auto-approval (task 4)
+        # 7. The organizer confirms a text report and awards the points (task 4)
         ai_sub = client.post(
             "/api/tasks/4/submit",
             data={
@@ -260,9 +260,15 @@ def test_full_hackathon_case2_flow(manual_park_task, park_poll_answers):
             },
         )
         assert ai_sub.status_code == 201
-        assert ai_sub.json()["submission"]["status"] == "approved"
-        assert ai_sub.json()["submission"]["auto_processed"] is True
-        assert ai_sub.json()["points_awarded"] == 15
+        assert ai_sub.json()["submission"]["status"] == "pending_organizer"
+        assert ai_sub.json()["submission"]["auto_processed"] is False
+        assert ai_sub.json()["points_awarded"] == 0
+        reviewed = client.patch(
+            f"/api/submissions/{ai_sub.json()['submission']['id']}/review",
+            json={"decision": "approved"},
+        )
+        assert reviewed.status_code == 200
+        assert reviewed.json()["points_awarded"] == 15
 
         # 8. Auto-approve endpoint is removed; new tasks always require manual moderation
         removed_toggle = client.patch("/api/settings/auto-approve", json={"enabled": True})
@@ -290,12 +296,13 @@ def test_full_hackathon_case2_flow(manual_park_task, park_poll_answers):
         )
         assert new_task.status_code == 201
         assert new_task.json()["status"] == "pending_moderation"
+        assert new_task.json()["verification_mode"] == "manual"
         assert "auto_moderated" not in new_task.json()
 
         # 9. Moderation stats reflect automation & caught duplicates (without auto-approve fields)
         stats = client.get("/api/stats").json()
         assert stats["total_submissions"] >= 7
-        assert stats["automation_rate_percent"] >= 50
+        assert stats["auto_processed_submissions"] == 4
         assert stats["duplicates_caught"] >= 2
         assert "auto_approve_safe_tasks" not in stats
         assert "auto_moderated_tasks" not in stats

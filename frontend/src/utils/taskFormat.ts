@@ -118,12 +118,13 @@ export function formatReportAcceptHuman(task: Task): string {
   return `Отчёт принимается до ${formatKazanDateTime(task.report_deadline_at)} (Казань, UTC+3)`;
 }
 
+export const TEXT_REPORT_VERIFICATION_LABEL = "Текстовый отчёт (проверка организатором + рекомендации ИИ)";
+
 export function formatVerificationMode(mode: string): string {
   switch (mode) {
     case "manual":
-      return "Текстовый отчёт (проверка организатором + ИИ)";
     case "ai_assist":
-      return "Текстовый отчёт (ИИ-агент + эскалация спорных)";
+      return TEXT_REPORT_VERIFICATION_LABEL;
     case "poll":
       return "Встроенный мини-опрос (автоподтверждение)";
     case "code":

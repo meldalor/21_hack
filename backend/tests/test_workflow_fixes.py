@@ -1,6 +1,8 @@
 import os
 import tempfile
 
+import pytest
+
 _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _tmp_db.close()
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{_tmp_db.name}")
@@ -8,7 +10,9 @@ os.environ["GIGACHAT_AUTH_KEY"] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import Task  # noqa: E402
 
 
 def test_resubmitting_same_photo_after_needs_revision_is_not_duplicate(manual_park_task):
@@ -69,10 +73,25 @@ def test_resubmitting_same_photo_after_needs_revision_is_not_duplicate(manual_pa
         assert sub_other["status"] == "pending_organizer"
 
 
-def test_ai_assist_low_confidence_goes_to_organizer_not_moderator():
+@pytest.mark.parametrize("recommendation", ["approve", "needs_revision"])
+def test_ai_recommendation_leaves_decision_to_organizer(monkeypatch, recommendation):
     with TestClient(app) as client:
         client.post("/api/demo/reset")
-        # Task 4 is ai_assist; short borderline report (~22 chars) gets low confidence -> must go to organizer
+        # Older tasks use the legacy mode in storage and share the same report flow.
+        with SessionLocal() as db:
+            db.get(Task, 4).verification_mode = "ai_assist"
+            db.commit()
+        tasks = client.get("/api/tasks", params={"role": "resident"}).json()
+        assert next(task for task in tasks if task["id"] == 4)["verification_mode"] == "manual"
+        monkeypatch.setattr("app.moderation._call_gigachat_json", lambda **_: {
+            "verdict": recommendation,
+            "confidence": 0.99,
+            "criteria_checks": [{
+                "criterion": "Место указано",
+                "status": "pass" if recommendation == "approve" else "fail",
+                "reason": "Тестовая оценка.",
+            }],
+        })
         resp = client.post(
             "/api/tasks/4/submit",
             data={
@@ -83,6 +102,10 @@ def test_ai_assist_low_confidence_goes_to_organizer_not_moderator():
         assert resp.status_code == 201
         sub = resp.json()["submission"]
         assert sub["status"] == "pending_organizer"
+        assert sub["task_verification_mode"] == "manual"
+        assert sub["ai_verdict"] == recommendation
+        assert sub["auto_processed"] is False
+        assert resp.json()["points_awarded"] == 0
 
 
 def test_organizer_edit_resends_to_moderation_and_complete_closes_task():
@@ -362,4 +385,4 @@ def test_agent_decomposition_checks_for_tasks_and_reports():
         assert "verify_criteria_eval" in tools
         eval_step = next(st for st in trace if st["tool"] == "verify_criteria_eval")
         assert len(eval_step["checks"]) == 3
-        assert all(c["status"] == "pass" for c in eval_step["checks"])
+        assert any(c["status"] == "uncertain" for c in eval_step["checks"])

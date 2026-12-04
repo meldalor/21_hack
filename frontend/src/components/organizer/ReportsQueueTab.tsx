@@ -156,11 +156,11 @@ export function ReportsQueueTab({ submissions, filterTaskId, onClearTaskFilter, 
                   {/* Right: GigaChat / AI Recommendation */}
                   <div className="lg:col-span-5">
                     <AgentTraceBox
-                      title="Рекомендация GigaChat / ИИ-агента"
+                      title="Подсказка по отчёту"
                       summary={sub.ai_summary}
                       verdict={sub.ai_verdict}
-                      confidence={sub.ai_confidence}
                       trace={sub.ai_trace}
+                      reportRecommendation
                       defaultOpen
                     />
                   </div>

@@ -7,6 +7,7 @@ import {
   isValidCalendarDate,
   isValidTime,
   splitIsoToDateAndTime,
+  TEXT_REPORT_VERIFICATION_LABEL,
 } from "../../utils/taskFormat";
 import {
   MIN_CRITERION_LENGTH,
@@ -28,7 +29,6 @@ interface Props {
   onGoToMyTasks: () => void;
 }
 
-const PHOTO_SUPPORTED_MODES: VerificationMode[] = ["manual", "ai_assist"];
 const MAX_LOCATION_POINTS = 10;
 
 const KAZAN_CRITERIA_EXAMPLES = [
@@ -174,11 +174,11 @@ export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, o
     setParticipantNote(editingTask.participant_note || "");
   }, [editingTask]);
 
-  const photoSupported = PHOTO_SUPPORTED_MODES.includes(verificationMode);
+  const photoSupported = verificationMode === "manual";
 
   const handleModeChange = (nextMode: VerificationMode) => {
     setVerificationMode(nextMode);
-    if (!PHOTO_SUPPORTED_MODES.includes(nextMode)) {
+    if (nextMode !== "manual") {
       setRequiresPhoto(false);
       setPhotoNote("");
     }
@@ -999,8 +999,7 @@ export function TaskFormTab({ organizerId, editingTask, onCancelEdit, onSaved, o
             onChange={(e) => handleModeChange(e.target.value as VerificationMode)}
             className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
           >
-            <option value="manual">Текстовый отчёт (проверка организатором + рекомендация ИИ)</option>
-            <option value="ai_assist">Текстовый отчёт (автопроверка ИИ-агентом + эскалация спорных)</option>
+            <option value="manual">{TEXT_REPORT_VERIFICATION_LABEL}</option>
             <option value="poll">Встроенный мини-опрос (автоподтверждение)</option>
             <option value="code">Одноразовый офлайн-код (автоподтверждение)</option>
           </select>

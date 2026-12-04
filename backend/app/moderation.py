@@ -575,7 +575,7 @@ def run_submission_verification(
             "step": 2,
             "tool": "check_report_completeness",
             "status": "ok",
-            "detail": f"Отчёт содержит {len(cleaned_text)} симв." + (" и фото." if photo_path else "."),
+            "detail": f"Отчёт содержит {len(cleaned_text)} симв." + (" Фото приложено." if photo_path else ""),
             "duration_ms": round((time.perf_counter() - t1) * 1000, 1),
         }
     )
@@ -598,7 +598,7 @@ def run_submission_verification(
             .first()
         )
         if dup_photo:
-            dup_reason = f"Фотография полностью совпадает (SHA-256) с ранее отправленным отчётом #{dup_photo.id}."
+            dup_reason = f"Фотография полностью совпадает с фото из отчёта #{dup_photo.id}."
     if not dup_reason and len(cleaned_text) >= 25:
         norm_text = re.sub(r"\s+", " ", cleaned_text.lower())
         prev_subs = db.query(Submission).filter(Submission.task_id == task.id).all()
@@ -637,7 +637,7 @@ def run_submission_verification(
             "step": 3,
             "tool": "check_antifraud_duplicates",
             "status": "ok",
-            "detail": "Дублей фотографий (SHA-256) и повторов текста не выявлено.",
+            "detail": "Совпадений с ранее отправленными текстами и фотографиями не найдено.",
             "duration_ms": round((time.perf_counter() - t2) * 1000, 1),
         }
     )
@@ -686,15 +686,11 @@ def run_submission_verification(
         ),
     )
 
-    report_tokens = _tokenize(cleaned_text)
-    task_tokens = _tokenize(f"{task.title} {task.description} {task.conditions}")
-    has_details = len(cleaned_text) >= 40 and len(report_tokens) >= 6
-
     system_checks = [
         {
             "label": crit,
             "status": "pass",
-            "detail": "Подтверждено инструментами #2–#3 (полнота текста и SHA-256 анти-дубль).",
+            "detail": "Проверено при проверке полноты отчёта и поиске повторов.",
         }
         for crit in system_criteria
     ]
@@ -711,14 +707,11 @@ def run_submission_verification(
                 else:
                     items.append({"label": crit, "status": "pass", "detail": "Фото для данного задания необязательно."})
             else:
-                crit_tokens = _tokenize(crit)
-                overlap = len((crit_tokens | task_tokens) & report_tokens)
-                if has_details and (overlap >= 1 or photo_path):
-                    items.append({"label": crit, "status": "pass", "detail": "В тексте отчёта подтверждены детали по этому критерию."})
-                elif len(cleaned_text) >= 25:
-                    items.append({"label": crit, "status": "uncertain", "detail": "Недостаточно явных деталей для автоподтверждения."})
-                else:
-                    items.append({"label": crit, "status": "uncertain", "detail": "Слишком мало контекста — нужна ручная проверка."})
+                items.append({
+                    "label": crit,
+                    "status": "uncertain",
+                    "detail": "Проверьте, есть ли в отчёте сведения по этому критерию.",
+                })
         return items
 
     if llm_data and llm_data.get("verdict") in ("approve", "needs_human", "needs_revision"):
@@ -744,19 +737,9 @@ def run_submission_verification(
     else:
         source = "local_fallback"
         criteria_checks = _build_fallback_criteria_checks() + system_checks
-        overlap = len(task_tokens & report_tokens)
-        if has_details and (overlap >= 1 or photo_path):
-            verdict = "approve"
-            confidence = 0.89 if photo_path else 0.86
-            reasoning = "Отчёт подробный и соответствует критериям задания."
-        elif len(cleaned_text) >= 25:
-            verdict = "needs_human"
-            confidence = 0.68
-            reasoning = "Отчёт формально заполнен, но требует подтверждения сотрудника."
-        else:
-            verdict = "needs_human"
-            confidence = 0.52
-            reasoning = "Недостаточно контекста для уверенного авторешения — передано на ручную проверку."
+        verdict = "needs_human"
+        confidence = 0.0
+        reasoning = "ИИ не оценил отчёт. Проверьте текст и фото по критериям задания."
 
     passed_cnt = sum(1 for c in criteria_checks if c["status"] == "pass")
     failed_cnt = sum(1 for c in criteria_checks if c["status"] == "fail")
@@ -771,52 +754,13 @@ def run_submission_verification(
         }
     )
 
-    # Step 6: routing decision — synthesize criterion checks and route to auto or organizer
-    if task.verification_mode == "ai_assist":
-        if verdict == "approve" and confidence >= 0.85 and failed_cnt == 0:
-            final_status = "approved"
-            auto_processed = True
-            comment = (
-                "Отчёт подтверждён ИИ-агентом, но баллы по одноразовому заданию уже начислялись ранее."
-                if already_awarded
-                else f"Автоподтверждено ИИ-агентом ({int(confidence * 100)}%): {reasoning}"
-            )
-        elif verdict == "needs_revision":
-            final_status = "needs_revision"
-            auto_processed = True
-            failed_details = "; ".join(f"«{c['label']}» ({c['detail']})" for c in criteria_checks if c["status"] == "fail")
-            comment = (
-                f"Возвращено на доработку: не выполнены критерии — {failed_details}."
-                if failed_details
-                else f"Возвращено на доработку: {reasoning}"
-            )
-        else:
-            final_status = "pending_organizer"
-            auto_processed = False
-            comment = None
-    else:
-        final_status = "pending_organizer"
-        auto_processed = False
-        comment = None
-
-    trace.append(
-        {
-            "step": 6,
-            "tool": "routing_decision",
-            "status": "ok",
-            "detail": f"Итоговый маршрут: {final_status} (критерии: {passed_cnt}/{len(criteria_checks)})"
-            + (" — без ручного участия" if auto_processed else " — передано организатору"),
-            "duration_ms": 0.2,
-        }
-    )
-
     return {
-        "status": final_status,
+        "status": "pending_organizer",
         "ai_verdict": verdict,
         "ai_confidence": round(confidence, 2),
         "ai_summary": reasoning,
-        "reviewer_comment": comment,
-        "auto_processed": auto_processed,
+        "reviewer_comment": None,
+        "auto_processed": False,
         "duplicate_flag": False,
         "already_awarded": already_awarded,
         "trace": trace,
