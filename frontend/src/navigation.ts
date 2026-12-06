@@ -70,13 +70,25 @@ export function myTasksPath(bucket: ParticipationBucket, taskId?: number): strin
   return `/my-tasks${taskId ? `/${taskId}` : ""}${bucket === "in_progress" ? "" : `?status=${bucket}`}`;
 }
 
-export function returnToPage(path: string) {
-  const referrer = document.referrer ? new URL(document.referrer) : null;
-  const previous = referrer ? referrer.pathname + referrer.search : "";
-  if (window.history.length > 1 && referrer?.origin === window.location.origin &&
-    (previous === path || (previous === "/" && path === "/tasks"))) {
-    window.history.back();
+export const NAVIGATE_EVENT = "app:navigate";
+
+export function navigate(path: string, options?: { replace?: boolean }) {
+  const target = new URL(path, window.location.origin);
+  const nextUrl = `${target.pathname}${target.search}${target.hash}`;
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (nextUrl === currentUrl) return;
+  const pathnameChanged = target.pathname !== window.location.pathname;
+  if (options?.replace) {
+    window.history.replaceState(null, "", nextUrl);
   } else {
-    window.location.assign(path);
+    window.history.pushState(null, "", nextUrl);
   }
+  window.dispatchEvent(new Event(NAVIGATE_EVENT));
+  if (pathnameChanged && !target.hash) {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }
+}
+
+export function returnToPage(path: string) {
+  navigate(path);
 }

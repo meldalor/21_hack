@@ -5,7 +5,7 @@ import type { ModerationStats, Role, User } from "./types";
 import { ResidentPage } from "./pages/ResidentPage";
 import { OrganizerPage } from "./pages/OrganizerPage";
 import { ModeratorPage } from "./pages/ModeratorPage";
-import { readRoute } from "./navigation";
+import { NAVIGATE_EVENT, navigate, readRoute } from "./navigation";
 
 const ROLE_META: { role: Role; label: string; subtitle: string; icon: typeof Smartphone }[] = [
   { role: "resident", label: "Житель", subtitle: "Мобильный кабинет", icon: Smartphone },
@@ -15,7 +15,7 @@ const ROLE_META: { role: Role; label: string; subtitle: string; icon: typeof Sma
 const RESIDENT_STORAGE_KEY = "selectedResidentId";
 
 export default function App() {
-  const [route] = useState(() => readRoute(window.location));
+  const [route, setRoute] = useState(() => readRoute(window.location));
   const { role } = route;
   const [residentId, setResidentId] = useState(() => Number(sessionStorage.getItem(RESIDENT_STORAGE_KEY)));
   const [openRole, setOpenRole] = useState<"resident" | "organizer" | null>(null);
@@ -37,8 +37,44 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const syncRoute = () => {
+      setRoute(readRoute(window.location));
+      setOpenRole(null);
+    };
+    const handleInternalLinkClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!(event.target instanceof Element)) return;
+      const anchor = event.target.closest("a[href]");
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      if (anchor.target && anchor.target !== "_self") return;
+      if (anchor.hasAttribute("download")) return;
+      const rawHref = anchor.getAttribute("href");
+      if (!rawHref || rawHref.startsWith("#")) return;
+      let target: URL;
+      try {
+        target = new URL(anchor.href, window.location.origin);
+      } catch {
+        return;
+      }
+      if (target.origin !== window.location.origin) return;
+      if (target.pathname.startsWith("/api/") || target.pathname.startsWith("/uploads/")) return;
+      event.preventDefault();
+      navigate(`${target.pathname}${target.search}${target.hash}`);
+    };
+    window.addEventListener("popstate", syncRoute);
+    window.addEventListener(NAVIGATE_EVENT, syncRoute);
+    document.addEventListener("click", handleInternalLinkClick);
+    return () => {
+      window.removeEventListener("popstate", syncRoute);
+      window.removeEventListener(NAVIGATE_EVENT, syncRoute);
+      document.removeEventListener("click", handleInternalLinkClick);
+    };
+  }, []);
+
+  useEffect(() => {
     loadHeaderData();
-  }, [loadHeaderData, refreshTick]);
+  }, [loadHeaderData, refreshTick, route]);
 
   useEffect(() => {
     if (!openRole) return;
@@ -84,15 +120,18 @@ export default function App() {
       if (route.role === "resident" && route.taskId !== null) {
         const basePath =
           route.view === "my_tasks" ? "/my-tasks" : route.view === "rewards" ? "/rewards" : "/tasks";
-        window.location.assign(basePath);
+        navigate(basePath);
+        triggerRefresh();
         return;
       }
       if (route.role === "organizer" && route.taskId !== null) {
-        window.location.assign(`/organizer/${route.organizerId}/tasks`);
+        navigate(`/organizer/${route.organizerId}/tasks`);
+        triggerRefresh();
         return;
       }
       if (route.role === "not_found") {
-        window.location.assign("/tasks");
+        navigate("/tasks");
+        triggerRefresh();
         return;
       }
       triggerRefresh();
@@ -110,11 +149,11 @@ export default function App() {
 
   const selectResident = (id: number) => {
     sessionStorage.setItem(RESIDENT_STORAGE_KEY, String(id));
+    setResidentId(id);
     if (role !== "resident") {
-      window.location.assign("/tasks");
+      navigate("/tasks");
       return;
     }
-    setResidentId(id);
     openMenuButtonRef.current?.focus();
     setOpenRole(null);
   };
@@ -154,7 +193,7 @@ export default function App() {
                         setOpenRole((open) => open === nextRole ? null : nextRole);
                       } else {
                         setOpenRole(null);
-                        window.location.assign("/moderator");
+                        navigate("/moderator");
                       }
                     }}
                     className={`flex cursor-pointer items-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-semibold transition sm:gap-1.5 sm:px-3 sm:text-sm ${

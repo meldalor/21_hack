@@ -34,6 +34,11 @@ _TASK_MIGRATION_COLUMNS: dict[str, str] = {
 }
 
 
+_SUBMISSION_MIGRATION_COLUMNS: dict[str, str] = {
+    "photo_phash": "VARCHAR(16)",
+}
+
+
 def get_db():
     db = SessionLocal()
     try:
@@ -46,11 +51,15 @@ def _ensure_sqlite_columns() -> None:
     if not DATABASE_URL.startswith("sqlite"):
         return
     with engine.begin() as conn:
-        rows = conn.execute(text("PRAGMA table_info(tasks)")).fetchall()
-        existing = {row[1] for row in rows}
-        for col_name, col_ddl in _TASK_MIGRATION_COLUMNS.items():
-            if col_name not in existing:
-                conn.execute(text(f"ALTER TABLE tasks ADD COLUMN {col_name} {col_ddl}"))
+        for table_name, columns in (
+            ("tasks", _TASK_MIGRATION_COLUMNS),
+            ("submissions", _SUBMISSION_MIGRATION_COLUMNS),
+        ):
+            rows = conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+            existing = {row[1] for row in rows}
+            for col_name, col_ddl in columns.items():
+                if col_name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}"))
 
 
 def init_db() -> None:

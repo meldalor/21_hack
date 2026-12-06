@@ -19,6 +19,7 @@ from app.approval_settings import (
     auto_approval_enabled,
     report_auto_approval_key,
 )
+from app.image_hash import PHASH_MAX_DISTANCE, hamming_distance, similarity_percent
 from app.models import PointTransaction, Submission, Task
 from app.validation import (
     LOW_EFFORT_PATTERNS,
@@ -466,6 +467,7 @@ def run_submission_verification(
     photo_hash: str | None,
     poll_answers: dict[str, str] | None,
     submitted_code: str | None,
+    photo_phash: str | None = None,
 ) -> dict[str, Any]:
     trace: list[dict[str, Any]] = []
 
@@ -689,6 +691,29 @@ def run_submission_verification(
         )
         if dup_photo:
             dup_reason = f"Фотография полностью совпадает с фото из отчёта #{dup_photo.id}."
+    if not dup_reason and photo_phash:
+        candidates = (
+            db.query(Submission)
+            .filter(
+                Submission.photo_phash.isnot(None),
+                ~and_(
+                    Submission.resident_id == resident_id,
+                    Submission.task_id == task.id,
+                    Submission.status == "needs_revision",
+                ),
+            )
+            .all()
+        )
+        for candidate in candidates:
+            if not candidate.photo_phash:
+                continue
+            dist = hamming_distance(photo_phash, candidate.photo_phash)
+            if dist <= PHASH_MAX_DISTANCE:
+                dup_reason = (
+                    f"Обнаружено визуально схожее фото (dHash, совпадение {similarity_percent(dist)}%) "
+                    f"с отчётом #{candidate.id} — возможна повторная загрузка пережатого или обрезанного снимка."
+                )
+                break
     if not dup_reason and len(cleaned_text) >= 25:
         norm_text = re.sub(r"\s+", " ", cleaned_text.lower())
         prev_subs = db.query(Submission).filter(Submission.task_id == task.id).all()

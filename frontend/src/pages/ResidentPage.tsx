@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Compass, ClipboardCheck, Award, ShoppingBag } from "lucide-react";
 import { api } from "../api/client";
 import type { ParticipationsResponse, Task, UserProfile } from "../types";
-import { catalogPath, myTasksPath, returnToPage, type ResidentRoute } from "../navigation";
+import { catalogPath, myTasksPath, navigate, returnToPage, type ResidentRoute } from "../navigation";
 import { CatalogView } from "../components/resident/CatalogView";
 import { MyTasksView } from "../components/resident/MyTasksView";
 import { RewardsView } from "../components/resident/RewardsView";
@@ -166,8 +166,8 @@ export function ResidentPage({ route, residentId, refreshTick, onDataChange }: P
           listRef={catalogListRef}
           tasks={tasks}
           filter={catalogFilter}
-          onFilterChange={(filter) => window.location.assign(catalogPath(filter))}
-          onOpenTask={(taskId) => window.location.assign(catalogPath(catalogFilter, taskId))}
+          onFilterChange={(filter) => navigate(catalogPath(filter))}
+          onOpenTask={(taskId) => navigate(catalogPath(catalogFilter, taskId))}
           participationMap={participationMap}
         />
       ) : subpage === "my_tasks" ? (
@@ -175,14 +175,14 @@ export function ResidentPage({ route, residentId, refreshTick, onDataChange }: P
           data={participations}
           activeTab={myTasksTab}
           onTabChange={(bucket) => {
-            if (bucket !== myTasksTab) window.location.assign(myTasksPath(bucket));
+            if (bucket !== myTasksTab) navigate(myTasksPath(bucket));
           }}
-          onGoToCatalog={() => window.location.assign("/tasks")}
+          onGoToCatalog={() => navigate("/tasks")}
         />
       ) : subpage === "shop" ? (
         <ShopView residentId={residentId} refreshTick={refreshTick} onDataChange={onDataChange} />
       ) : (
-        <RewardsView profile={profile} onOpenTask={(taskId) => window.location.assign(`/rewards/${taskId}`)} />
+        <RewardsView profile={profile} onOpenTask={(taskId) => navigate(`/rewards/${taskId}`)} />
       )}
     </div>
   );

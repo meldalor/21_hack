@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ClipboardList, PlusCircle, Inbox } from "lucide-react";
 import { api } from "../api/client";
 import type { Submission, Task, User } from "../types";
-import { returnToPage, type OrganizerRoute } from "../navigation";
+import { navigate, returnToPage, type OrganizerRoute } from "../navigation";
 import { MyTasksTab } from "../components/organizer/MyTasksTab";
 import { OrganizerTaskDetail } from "../components/organizer/OrganizerTaskDetail";
 import { TaskFormTab } from "../components/organizer/TaskFormTab";
@@ -39,6 +39,8 @@ export function OrganizerPage({ route, organizer, refreshTick, onDataChange }: P
     setTasks(t);
     if (view === "edit") {
       setEditingTask((draft) => draft ?? t.find((task) => task.id === taskId) ?? null);
+    } else {
+      setEditingTask(null);
     }
     setSubmissions(s);
     setLoadError(false);
@@ -143,33 +145,33 @@ export function OrganizerPage({ route, organizer, refreshTick, onDataChange }: P
           task={selectedTask}
           submissions={submissions}
           onBack={() => returnToPage(tasksPath)}
-          onEdit={(task) => window.location.assign(`${tasksPath}/${task.id}/edit`)}
+          onEdit={(task) => navigate(`${tasksPath}/${task.id}/edit`)}
           onComplete={handleCompleteTask}
-          onOpenReports={(taskId) => window.location.assign(`${reportsPath}?task=${taskId}`)}
+          onOpenReports={(taskId) => navigate(`${reportsPath}?task=${taskId}`)}
         />
       ) : activeTab === "my_tasks" ? (
         <MyTasksTab
           tasks={tasks}
-          onOpenTask={(task) => window.location.assign(`${tasksPath}/${task.id}`)}
-          onEditTask={(task) => window.location.assign(`${tasksPath}/${task.id}/edit`)}
-          onCreateNew={() => window.location.assign(createPath)}
+          onOpenTask={(task) => navigate(`${tasksPath}/${task.id}`)}
+          onEditTask={(task) => navigate(`${tasksPath}/${task.id}/edit`)}
+          onCreateNew={() => navigate(createPath)}
         />
       ) : activeTab === "create_task" ? (
         <TaskFormTab
           organizerId={organizerId}
           editingTask={editingTask}
-          onCancelEdit={() => window.location.assign(tasksPath)}
+          onCancelEdit={() => navigate(tasksPath)}
           onSaved={async () => {
             await load();
             onDataChange();
           }}
-          onGoToMyTasks={() => window.location.assign(tasksPath)}
+          onGoToMyTasks={() => navigate(tasksPath)}
         />
       ) : (
         <ReportsQueueTab
           submissions={submissions}
           filterTaskId={taskId}
-          onClearTaskFilter={() => window.location.assign(reportsPath)}
+          onClearTaskFilter={() => navigate(reportsPath)}
           onReviewed={async (msg) => {
             setNotice(msg);
             await load();

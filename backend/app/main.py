@@ -1,4 +1,6 @@
+import csv
 import hashlib
+import io
 import json
 import math
 import os
@@ -11,7 +13,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StrictBool, StrictInt, field_validator
 from sqlalchemy import func
@@ -32,6 +34,7 @@ from app.approval_settings import (
     save_auto_approval_confidence,
 )
 from app.database import BASE_DIR, SessionLocal, get_db, init_db
+from app.image_hash import compute_dhash
 from app.models import (
     PointTransaction,
     Reward,
@@ -1305,8 +1308,10 @@ async def submit_task_report(
 
     photo_path = None
     photo_hash = None
+    photo_phash = None
     if raw_bytes:
         photo_hash = hashlib.sha256(raw_bytes).hexdigest()
+        photo_phash = compute_dhash(raw_bytes)
         safe_name = f"sub_{task_id}_{resident_id}_{secrets.token_hex(4)}{photo_ext}"
         target = UPLOADS_DIR / safe_name
         target.write_bytes(raw_bytes)
@@ -1321,6 +1326,7 @@ async def submit_task_report(
         photo_hash=photo_hash,
         poll_answers=parsed_poll,
         submitted_code=submitted_code,
+        photo_phash=photo_phash,
     )
 
     sub = Submission(
@@ -1329,6 +1335,7 @@ async def submit_task_report(
         report_text=report_text.strip(),
         photo_path=photo_path,
         photo_hash=photo_hash,
+        photo_phash=photo_phash,
         poll_answers_json=json.dumps(parsed_poll, ensure_ascii=False) if parsed_poll else None,
         submitted_code=submitted_code.strip().upper() if submitted_code else None,
         status=verification["status"],
@@ -1531,6 +1538,130 @@ def get_moderation_stats(db: Session = Depends(get_db)):
         "pending_organizer_submissions_by_organizer": pending_by_organizer,
         "duplicates_caught": duplicates_caught,
     }
+
+
+@app.get("/api/stats/export.csv")
+def export_moderation_csv(db: Session = Depends(get_db)):
+    tasks = db.query(Task).order_by(Task.id.desc()).all()
+    subs = db.query(Submission).order_by(Submission.id.desc()).all()
+
+    total_tasks = len(tasks)
+    approved_tasks = sum(1 for t in tasks if t.status == "approved")
+    pending_tasks = sum(1 for t in tasks if t.status == "pending_moderation")
+    rejected_tasks = sum(1 for t in tasks if t.status == "rejected")
+    completed_tasks = sum(1 for t in tasks if t.status == "completed")
+    auto_tasks = sum(1 for t in tasks if t.auto_moderated)
+
+    total_subs = len(subs)
+    approved_subs = sum(1 for s in subs if s.status == "approved")
+    pending_org_subs = sum(1 for s in subs if s.status == "pending_organizer")
+    revision_subs = sum(1 for s in subs if s.status == "needs_revision")
+    rejected_subs = sum(1 for s in subs if s.status == "rejected")
+    escalated_subs = sum(1 for s in subs if s.status == "escalated_moderator")
+    auto_subs = sum(1 for s in subs if s.auto_processed)
+    duplicates_caught = sum(1 for s in subs if s.duplicate_flag)
+    automation_rate = round((auto_subs / total_subs) * 100) if total_subs > 0 else 0
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=";")
+
+    writer.writerow(["Сводка платформы", "Значение"])
+    writer.writerow(["Всего заявок на задания", total_tasks])
+    writer.writerow(["Заявок согласовано (approved)", approved_tasks])
+    writer.writerow(["Заявок на модерации (pending_moderation)", pending_tasks])
+    writer.writerow(["Заявок возвращено (rejected)", rejected_tasks])
+    writer.writerow(["Заявок завершено (completed)", completed_tasks])
+    writer.writerow(["Заявок опубликовано автоматически ИИ", auto_tasks])
+    writer.writerow(["Всего отчётов жителей", total_subs])
+    writer.writerow(["Отчётов одобрено (approved)", approved_subs])
+    writer.writerow(["Отчётов на проверке у организатора (pending_organizer)", pending_org_subs])
+    writer.writerow(["Отчётов на доработке (needs_revision)", revision_subs])
+    writer.writerow(["Отчётов отклонено (rejected)", rejected_subs])
+    writer.writerow(["Спорных отчётов у модератора (escalated_moderator)", escalated_subs])
+    writer.writerow(["Отчётов обработано автоматически", auto_subs])
+    writer.writerow(["Поймано дублей", duplicates_caught])
+    writer.writerow(["Процент автоматизации отчётов (%)", automation_rate])
+    writer.writerow([])
+
+    writer.writerow(["Заявки на задания"])
+    writer.writerow(
+        [
+            "ID",
+            "Название",
+            "Организатор",
+            "Категория",
+            "Баллы",
+            "Статус",
+            "Автоопубликовано ИИ",
+            "Вердикт ИИ",
+            "Уверенность ИИ (%)",
+            "Комментарий модератора",
+            "Дата создания",
+        ]
+    )
+    for t in tasks:
+        precheck = _parse_json(t.ai_precheck_json, None)
+        ai_verdict = precheck.get("verdict", "") if isinstance(precheck, dict) else ""
+        raw_conf = precheck.get("confidence") if isinstance(precheck, dict) else None
+        conf_pct = round(float(raw_conf) * 100) if isinstance(raw_conf, (int, float)) and not isinstance(raw_conf, bool) else ""
+        created = _format_kazan_iso(t.created_at) if t.created_at else ""
+        writer.writerow(
+            [
+                t.id,
+                t.title,
+                t.organizer.name if t.organizer else "",
+                t.category,
+                t.points,
+                t.status,
+                "да" if t.auto_moderated else "нет",
+                ai_verdict,
+                conf_pct,
+                t.moderation_comment or "",
+                created,
+            ]
+        )
+    writer.writerow([])
+
+    writer.writerow(["Отчёты жителей"])
+    writer.writerow(
+        [
+            "ID",
+            "Задание",
+            "Житель",
+            "Статус",
+            "Автообработка",
+            "Дубль",
+            "Вердикт ИИ",
+            "Уверенность ИИ (%)",
+            "Комментарий",
+            "Дата создания",
+        ]
+    )
+    for s in subs:
+        conf_pct = round(s.ai_confidence * 100) if s.ai_confidence is not None else ""
+        created = _format_kazan_iso(s.created_at) if s.created_at else ""
+        writer.writerow(
+            [
+                s.id,
+                s.task.title if s.task else "",
+                s.resident.name if s.resident else "",
+                s.status,
+                "да" if s.auto_processed else "нет",
+                "да" if s.duplicate_flag else "нет",
+                s.ai_verdict or "",
+                conf_pct,
+                s.reviewer_comment or "",
+                created,
+            ]
+        )
+    return Response(
+        content="\ufeff" + buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="gorod-spasibo-report.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.post("/api/demo/reset")

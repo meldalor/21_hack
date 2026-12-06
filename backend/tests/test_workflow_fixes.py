@@ -350,6 +350,107 @@ def test_custom_auto_approval_confidence_threshold(monkeypatch):
         assert sub_above.json()["submission"]["auto_processed"] is True
 
 
+def test_perceptual_photo_duplicate_detection():
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+
+    def _make_scene(variant: str) -> bytes:
+        img = Image.new("RGB", (240, 180), (220, 235, 245))
+        draw = ImageDraw.Draw(img)
+        if variant == "different":
+            draw.rectangle([10, 10, 230, 60], fill=(30, 40, 120))
+            draw.ellipse([150, 90, 220, 160], fill=(220, 180, 40))
+            draw.polygon([(20, 170), (90, 70), (140, 170)], fill=(180, 50, 50))
+        else:
+            # Asymmetric park scene so dHash has strong structure
+            draw.rectangle([0, 110, 240, 180], fill=(60, 140, 70))
+            draw.rectangle([30, 40, 85, 130], fill=(120, 75, 45))
+            draw.ellipse([15, 15, 100, 75], fill=(35, 115, 50))
+            draw.rectangle([155, 65, 220, 140], fill=(200, 90, 60))
+        buf = BytesIO()
+        if variant == "recompressed":
+            # Slight crop (3%) + JPEG recompression -> different SHA-256, near-identical dHash
+            cropped = img.crop((4, 3, 236, 177)).resize((220, 165))
+            cropped.save(buf, format="JPEG", quality=60)
+        else:
+            img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    orig_png = _make_scene("original")
+    recompressed_jpg = _make_scene("recompressed")
+    different_png = _make_scene("different")
+
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+        r1 = client.post(
+            "/api/tasks/4/submit",
+            data={
+                "resident_id": "1",
+                "report_text": "Убрали листву вдоль главной аллеи сквера на Пушкина и сложили в мешки.",
+            },
+            files={"photo": ("park.png", orig_png, "image/png")},
+        )
+        assert r1.status_code == 201
+        assert r1.json()["submission"]["duplicate_flag"] is False
+
+        # Recompressed & slightly cropped JPEG of the same photo by another resident -> caught by dHash
+        r2 = client.post(
+            "/api/tasks/4/submit",
+            data={
+                "resident_id": "4",
+                "report_text": "Принял участие в обходе сквера, очистил дорожки и приложил фотографию.",
+            },
+            files={"photo": ("park_tg.jpg", recompressed_jpg, "image/jpeg")},
+        )
+        assert r2.status_code == 201
+        sub2 = r2.json()["submission"]
+        assert sub2["duplicate_flag"] is True
+        assert sub2["ai_verdict"] == "duplicate_detected"
+        assert any("dHash" in step.get("detail", "") for step in sub2["ai_trace"])
+
+        # Return duplicate report for revision, then submit a completely different photo -> not flagged as duplicate
+        rev = client.patch(
+            f"/api/submissions/{sub2['id']}/review",
+            json={"decision": "needs_revision", "comment": "Приложите оригинальное фото."},
+        )
+        assert rev.status_code == 200
+        r3 = client.post(
+            "/api/tasks/4/submit",
+            data={
+                "resident_id": "4",
+                "report_text": "Загружаю отдельное свежее фото другого участка сквера после обхода.",
+            },
+            files={"photo": ("other.png", different_png, "image/png")},
+        )
+        assert r3.status_code == 201
+        assert r3.json()["submission"]["duplicate_flag"] is False
+
+
+def test_csv_export_includes_tasks_and_submissions():
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+        before = client.get("/api/stats/export.csv")
+        assert before.status_code == 200
+        assert "text/csv" in before.headers["content-type"]
+        assert before.headers.get("cache-control") == "no-store"
+        body_before = before.content.decode("utf-8-sig")
+        assert "Сводка платформы;Значение" in body_before
+        assert "Заявки на задания" in body_before
+        assert "Отчёты жителей" in body_before
+        assert "\n3;" in body_before and ";pending_moderation;" in body_before
+
+        # Manually approve pending task #3 -> immediately reflected in CSV export
+        mod = client.patch("/api/tasks/3/moderate", json={"decision": "approved", "comment": "Одобрено вручную."})
+        assert mod.status_code == 200
+
+        after = client.get("/api/stats/export.csv")
+        assert after.status_code == 200
+        body_after = after.content.decode("utf-8-sig")
+        task3_line = next(line for line in body_after.splitlines() if line.startswith("3;"))
+        assert ";approved;" in task3_line
+        assert "Одобрено вручную." in task3_line
+
+
 def test_organizer_edit_resends_to_moderation_and_complete_closes_task():
     with TestClient(app) as client:
         client.post("/api/demo/reset")

@@ -111,6 +111,7 @@ class Submission(Base):
     report_text = Column(Text, nullable=False, default="")
     photo_path = Column(String(300), nullable=True)
     photo_hash = Column(String(64), nullable=True, index=True)
+    photo_phash = Column(String(16), nullable=True, index=True)
     poll_answers_json = Column(Text, nullable=True)
     submitted_code = Column(String(64), nullable=True)
     status = Column(

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ShieldAlert, Sparkles, Check, X, RotateCcw, MapPin, Clock } from "lucide-react";
+import { ShieldAlert, Sparkles, Check, X, RotateCcw, MapPin, Clock, Download } from "lucide-react";
 import { api } from "../api/client";
 import type { Submission, Task } from "../types";
 import {
@@ -118,13 +118,23 @@ export function ModeratorPage({ refreshTick, onDataChange }: Props) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-[var(--kzn-navy)]">
-          Панель модератора
-        </h1>
-        <p className="text-sm text-slate-600">
-          Контроль качества заявок на задания и разбор спорных случаев от организаторов
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-[var(--kzn-navy)]">
+            Панель модератора
+          </h1>
+          <p className="text-sm text-slate-600">
+            Контроль качества заявок на задания и разбор спорных случаев от организаторов
+          </p>
+        </div>
+        <a
+          href="/api/stats/export.csv"
+          download="gorod-spasibo-report.csv"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--kzn-border)] bg-white px-3.5 py-2 text-xs font-semibold text-[var(--kzn-navy)] transition hover:bg-slate-50"
+        >
+          <Download className="h-3.5 w-3.5 text-[var(--kzn-blue)]" />
+          Экспорт статистики (CSV)
+        </a>
       </div>
 
       <AutoApprovalSwitch refreshTick={refreshTick} />
