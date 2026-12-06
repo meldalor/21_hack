@@ -13,7 +13,12 @@ import httpx
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
-from app.approval_settings import AUTO_APPROVAL_CONFIDENCE, auto_approval_enabled, report_auto_approval_key
+from app.approval_settings import (
+    TASK_AUTO_APPROVAL,
+    auto_approval_confidence,
+    auto_approval_enabled,
+    report_auto_approval_key,
+)
 from app.models import PointTransaction, Submission, Task
 from app.validation import (
     LOW_EFFORT_PATTERNS,
@@ -435,7 +440,7 @@ def run_task_premoderation(db: Session, task: Task) -> dict[str, Any]:
     auto_approve = (
         source == "gigachat"
         and verdict == "approve"
-        and confidence >= AUTO_APPROVAL_CONFIDENCE
+        and confidence >= auto_approval_confidence(db, TASK_AUTO_APPROVAL)
         and risk_level == "low"
         and _all_checks_pass(parsed_aspects, TASK_REVIEW_ASPECTS)
     )
@@ -824,7 +829,7 @@ def run_submission_verification(
         auto_approve = (
             verdict == "approve"
             and all_criteria_pass
-            and confidence >= AUTO_APPROVAL_CONFIDENCE
+            and confidence >= auto_approval_confidence(db, report_auto_approval_key(task.organizer_id))
             and not photo_path
             and not task.requires_photo
             and auto_approval_enabled(db, report_auto_approval_key(task.organizer_id))

@@ -241,6 +241,115 @@ def test_task_auto_approval_create_and_resubmit(monkeypatch):
         assert client.put(url, json=payload).json()["auto_moderated"] is True
 
 
+def test_custom_auto_approval_confidence_threshold(monkeypatch):
+    with TestClient(app) as client:
+        client.post("/api/demo/reset")
+        task_setting = "/api/settings/auto-approval/tasks"
+        tasks = client.get("/api/tasks", params={"role": "resident"}).json()
+        task4 = next(task for task in tasks if task["id"] == 4)
+        organizer_id = task4["organizer_id"]
+        other_id = next(
+            user["id"]
+            for user in client.get("/api/users").json()
+            if user["role"] == "organizer" and user["id"] != organizer_id
+        )
+        report_setting = f"/api/organizers/{organizer_id}/settings/auto-approval/reports"
+        other_report_setting = f"/api/organizers/{other_id}/settings/auto-approval/reports"
+
+        # Invalid thresholds / empty payload rejected
+        assert client.patch(task_setting, json={}).status_code == 422
+        assert client.patch(task_setting, json={"min_confidence": -0.01}).status_code == 422
+        assert client.patch(task_setting, json={"min_confidence": 1.01}).status_code == 422
+        assert client.patch(task_setting, json={"min_confidence": True}).status_code == 422
+
+        # Lower task threshold to 0.70 -> task with 0.72 confidence auto-approved; report threshold stays 0.85
+        assert client.patch(task_setting, json={"min_confidence": 0.70}).json() == {
+            "enabled": True,
+            "min_confidence": 0.7,
+        }
+        assert client.get(report_setting).json() == {"enabled": True, "min_confidence": 0.85}
+
+        # Toggling enabled preserves custom threshold
+        assert client.patch(task_setting, json={"enabled": False}).json() == {
+            "enabled": False,
+            "min_confidence": 0.7,
+        }
+        assert client.patch(task_setting, json={"enabled": True}).json() == {
+            "enabled": True,
+            "min_confidence": 0.7,
+        }
+
+        task_model = {
+            "verdict": "approve",
+            "confidence": 0.72,
+            "aspect_checks": [
+                {"aspect": aspect, "status": "pass"}
+                for aspect in ("Критерии проверки", "Соразмерность баллов", "Согласованность и регламент")
+            ],
+        }
+        monkeypatch.setattr("app.moderation._call_gigachat_json", lambda **_: task_model)
+        task_payload = {
+            "organizer_id": organizer_id,
+            "title": "Проверка нового порога автоодобрения",
+            "description": "Соберите обратную связь по освещению в парке.",
+            "category": "monitoring",
+            "location_type": "online",
+            "schedule_mode": "flexible",
+            "report_deadline_at": (datetime.now(timezone.utc) + timedelta(days=14)).isoformat(),
+            "duration_minutes": 15,
+            "steps_instructions": "Пройдите по дорожке и опишите состояние фонарей.",
+            "criteria": ["Указано состояние освещения на центральной дорожке"],
+            "points": 30,
+            "verification_mode": "manual",
+        }
+        created = client.post("/api/tasks", json=task_payload)
+        assert created.status_code == 201
+        assert created.json()["auto_moderated"] is True
+
+        # Raise task threshold to 0.95 -> 0.90 is no longer auto-approved
+        assert client.patch(task_setting, json={"min_confidence": 0.95}).json()["min_confidence"] == 0.95
+        task_model["confidence"] = 0.90
+        updated = client.put(f"/api/tasks/{created.json()['id']}", json=task_payload)
+        assert updated.status_code == 200
+        assert updated.json()["auto_moderated"] is False
+        assert updated.json()["status"] == "pending_moderation"
+
+        # Organizer-specific report threshold: raise to 0.92, other organizer stays at 0.85
+        assert client.patch(report_setting, json={"min_confidence": 0.92}).json() == {
+            "enabled": True,
+            "min_confidence": 0.92,
+        }
+        assert client.get(other_report_setting).json() == {"enabled": True, "min_confidence": 0.85}
+
+        checks = [
+            {"id": index, "status": "pass", "reason": "Ок."}
+            for index in range(1, len(task4["criteria"][:2]) + 1)
+        ]
+        report_model = {"verdict": "approve", "confidence": 0.90, "criteria_checks": checks}
+        monkeypatch.setattr("app.moderation._call_gigachat_json", lambda **_: report_model)
+        data = {
+            "resident_id": "1",
+            "report_text": "В сквере на Пушкина дорожка расчищена, на входе немного скользко.",
+        }
+        sub_below = client.post("/api/tasks/4/submit", data=data)
+        assert sub_below.status_code == 201
+        assert sub_below.json()["submission"]["status"] == "pending_organizer"
+        assert sub_below.json()["submission"]["auto_processed"] is False
+
+        # Lower organizer threshold to 0.65 -> report with 0.90 confidence is auto-approved
+        assert client.patch(report_setting, json={"min_confidence": 0.65}).json()["min_confidence"] == 0.65
+        sub_above = client.post(
+            "/api/tasks/4/submit",
+            data={
+                "resident_id": "4",
+                "report_text": "Проверил скамейки и урны на Черном озере: порядок соблюдён, мусора нет.",
+            },
+        )
+        assert sub_above.status_code == 201
+        assert sub_above.json()["submission"]["status"] == "approved"
+        assert sub_above.json()["submission"]["auto_processed"] is True
+
+
 def test_organizer_edit_resends_to_moderation_and_complete_closes_task():
     with TestClient(app) as client:
         client.post("/api/demo/reset")

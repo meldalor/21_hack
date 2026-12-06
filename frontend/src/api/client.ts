@@ -59,11 +59,14 @@ export const api = {
   getAutoApproval: (organizerId?: number, signal?: AbortSignal) =>
     request<AutoApprovalSetting>(autoApprovalPath(organizerId), { signal }),
 
-  setAutoApproval: (enabled: boolean, organizerId?: number) =>
+  setAutoApproval: (
+    patch: { enabled?: boolean; min_confidence?: number },
+    organizerId?: number
+  ) =>
     request<AutoApprovalSetting>(autoApprovalPath(organizerId), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify(patch),
     }),
 
   suggestAddresses: (query: string, signal?: AbortSignal) =>

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -23,11 +24,12 @@ from app.addresses import (
     verify_address,
 )
 from app.approval_settings import (
-    AUTO_APPROVAL_CONFIDENCE,
     TASK_AUTO_APPROVAL,
     auto_approval_enabled,
+    get_auto_approval_settings,
     report_auto_approval_key,
     save_auto_approval,
+    save_auto_approval_confidence,
 )
 from app.database import BASE_DIR, SessionLocal, get_db, init_db
 from app.models import (
@@ -224,7 +226,22 @@ class SubmissionReviewRequest(BaseModel):
 
 
 class AutoApprovalRequest(BaseModel):
-    enabled: StrictBool
+    enabled: StrictBool | None = None
+    min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+    @field_validator("min_confidence", mode="before")
+    @classmethod
+    def reject_bool_confidence(cls, v: Any) -> Any:
+        if isinstance(v, bool):
+            raise ValueError("Порог уверенности должен быть числом от 0 до 1.")
+        return v
+
+    @field_validator("min_confidence")
+    @classmethod
+    def validate_min_confidence(cls, v: float | None) -> float | None:
+        if v is not None and not math.isfinite(v):
+            raise ValueError("Порог уверенности должен быть числом от 0 до 1.")
+        return v
 
 
 class RedeemRequest(BaseModel):
@@ -746,15 +763,24 @@ def health():
     return {"status": "ok"}
 
 
+def _apply_auto_approval_patch(db: Session, key: str, payload: AutoApprovalRequest) -> dict[str, bool | float]:
+    if payload.enabled is None and payload.min_confidence is None:
+        raise HTTPException(status_code=422, detail="Укажите enabled или min_confidence.")
+    if payload.enabled is not None:
+        save_auto_approval(db, key, payload.enabled)
+    if payload.min_confidence is not None:
+        save_auto_approval_confidence(db, key, payload.min_confidence)
+    return get_auto_approval_settings(db, key)
+
+
 @app.get("/api/settings/auto-approval/tasks")
 def get_task_auto_approval(db: Session = Depends(get_db)):
-    return {"enabled": auto_approval_enabled(db, TASK_AUTO_APPROVAL), "min_confidence": AUTO_APPROVAL_CONFIDENCE}
+    return get_auto_approval_settings(db, TASK_AUTO_APPROVAL)
 
 
 @app.patch("/api/settings/auto-approval/tasks")
 def set_task_auto_approval(payload: AutoApprovalRequest, db: Session = Depends(get_db)):
-    save_auto_approval(db, TASK_AUTO_APPROVAL, payload.enabled)
-    return {"enabled": payload.enabled, "min_confidence": AUTO_APPROVAL_CONFIDENCE}
+    return _apply_auto_approval_patch(db, TASK_AUTO_APPROVAL, payload)
 
 
 def _organizer_approval_key(db: Session, organizer_id: int) -> str:
@@ -767,14 +793,13 @@ def _organizer_approval_key(db: Session, organizer_id: int) -> str:
 @app.get("/api/organizers/{organizer_id}/settings/auto-approval/reports")
 def get_report_auto_approval(organizer_id: int, db: Session = Depends(get_db)):
     key = _organizer_approval_key(db, organizer_id)
-    return {"enabled": auto_approval_enabled(db, key), "min_confidence": AUTO_APPROVAL_CONFIDENCE}
+    return get_auto_approval_settings(db, key)
 
 
 @app.patch("/api/organizers/{organizer_id}/settings/auto-approval/reports")
 def set_report_auto_approval(organizer_id: int, payload: AutoApprovalRequest, db: Session = Depends(get_db)):
     key = _organizer_approval_key(db, organizer_id)
-    save_auto_approval(db, key, payload.enabled)
-    return {"enabled": payload.enabled, "min_confidence": AUTO_APPROVAL_CONFIDENCE}
+    return _apply_auto_approval_patch(db, key, payload)
 
 
 @app.get("/api/addresses/suggest")
